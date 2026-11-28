@@ -1,0 +1,28 @@
+# Secrets and local configuration: never in the repository
+Wifi.txt
+*secrets.h
+portal_key.h
+
+# Flash images, backups and vendor code (the backup has the MAC address and Realtek's firmware)
+backup/
+*.bin
+*.iso
+out*/
+host/fw/
+host/ota2/ref/
+host/cd_orig/
+host/wpa_supplicant
+*.ko
+
+# Build and test output
+__pycache__/
+*.pyc
+*.log
+*_last.txt
+*.axf
+*.asm
+*.map
+*.o
+score_test
+venv/
+.venv/

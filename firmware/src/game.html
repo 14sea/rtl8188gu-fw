@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>網卡小遊戲</title>
+<style>
+:root{--bg:#f4f1ea;--fg:#22303c;--card:#fffdf8;--line:#cfc8b8;--acc:#d9622b;--acc2:#2b7a78;--mut:#6b7480}
+@media(prefers-color-scheme:dark){:root{--bg:#161b22;--fg:#e6e1d6;--card:#1f2630;--line:#3a4452;--acc:#f08a4b;--acc2:#5cc8c2;--mut:#98a2ae}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#app{max-width:440px;margin:0 auto;padding:12px 16px 20px;display:flex;flex-direction:column;min-height:100%}
+h1{font-size:22px;margin:6px 0 2px;letter-spacing:.04em}
+p.sub{margin:0 0 14px;color:var(--mut);font-size:13px}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;cursor:pointer}
+button:active{transform:scale(.97)}
+.pick{display:grid;gap:12px}
+.pick button{text-align:left;padding:16px}
+.pick b{display:block;font-size:19px}
+.pick span{color:var(--mut);font-size:13px}
+.snake b{color:var(--acc2)}.rain b{color:var(--acc)}
+.tops{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.tops div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px}
+.tops h3{margin:0 0 4px;font-size:14px;color:var(--mut);font-weight:600}
+.tops ol{margin:0;padding-left:20px;font-variant-numeric:tabular-nums}
+.bar{display:flex;align-items:center;justify-content:space-between;margin:2px 0 8px}
+.bar .sc{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.bar button{padding:6px 12px;border-radius:10px;font-size:14px}
+#wrap{position:relative;align-self:center}
+canvas{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#over{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(0,0,0,.55);border-radius:10px;color:#fff;text-align:center}
+#over input{font:inherit;width:120px;padding:8px;border-radius:8px;border:0;text-align:center;text-transform:uppercase}
+#over button{background:var(--acc);border:0;color:#fff;padding:10px 18px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;user-select:none}
+.pad button{font-size:22px;padding:14px 0}
+.pad .wide{grid-column:span 3}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="app">
+ <div id="menu">
+  <h1>網卡小遊戲</h1>
+  <p class="sub">這個頁面由一塊 USB 無線網卡自己提供，它沒有連上互聯網。</p>
+  <div class="pick">
+   <button class="snake" onclick="start(0)"><b>貪吃蛇</b><span>吃到果子變長，別撞牆也別咬到自己</span></button>
+   <button class="rain" onclick="start(1)"><b>方塊雨</b><span>把落下的方塊排滿一整行就會消除</span></button>
+  </div>
+  <div class="tops">
+   <div><h3>貪吃蛇 排行</h3><ol id="t0"><li>—</li></ol></div>
+   <div><h3>方塊雨 排行</h3><ol id="t1"><li>—</li></ol></div>
+  </div>
+ </div>
+ <div id="play" class="hide">
+  <div class="bar"><button onclick="quit()">‹ 返回</button><span id="name"></span><span class="sc" id="sc">0</span></div>
+  <div id="wrap"><canvas id="cv"></canvas>
+   <div id="over"><b id="msg"></b><input id="who" maxlength="6" placeholder="名字" autocomplete="off"><button onclick="send()">記錄分數</button><button onclick="start(G)" style="background:transparent;border:1px solid #fff">再來一局</button></div>
+  </div>
+  <div class="pad" id="pad"></div>
+ </div>
+</div>
+<script>
+"use strict";
+var $=function(i){return document.getElementById(i)},cv=$("cv"),cx=cv.getContext("2d");
+var G=0,timer=0,score=0,alive=false,css=getComputedStyle(document.documentElement);
+function col(n){return css.getPropertyValue(n).trim()}
+function setScore(v){score=v;$("sc").textContent=v}
+function tops(d){for(var g=0;g<2;g++){var h="";(d[g]||[]).forEach(function(r){h+="<li>"+r[0]+"　"+r[1]+"</li>"});$("t"+g).innerHTML=h||"<li>—</li>"}}
+function load(q){fetch("/s"+(q||"")).then(function(r){return r.json()}).then(tops).catch(function(){})}
+function show(play){$("menu").classList.toggle("hide",play);$("play").classList.toggle("hide",!play)}
+function quit(){clearInterval(timer);alive=false;show(false);load()}
+function end(){clearInterval(timer);alive=false;$("msg").textContent="結束，得分 "+score;$("over").style.display="flex"}
+function send(){var n=$("who").value.replace(/[^0-9a-z]/gi,"").toUpperCase();if(!n){$("who").focus();return}
+ try{localStorage.n=n}catch(e){}load("?g="+G+"&n="+n+"&v="+score);quit()}
+function pad(keys){var h="";keys.forEach(function(k){h+=k?'<button class="'+(k[2]||"")+'" data-k="'+k[1]+'">'+k[0]+"</button>":"<span></span>"});$("pad").innerHTML=h}
+$("pad").addEventListener("pointerdown",function(e){var k=e.target.dataset&&e.target.dataset.k;if(k){e.preventDefault();key(k)}});
+document.addEventListener("keydown",function(e){var m={ArrowLeft:"L",ArrowRight:"R",ArrowUp:"U",ArrowDown:"D"," ":"U"}[e.key];if(m&&alive){e.preventDefault();key(m)}});
+var sx,sy;cv.addEventListener("touchstart",function(e){sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+cv.addEventListener("touchend",function(e){var dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;
+ if(Math.abs(dx)<18&&Math.abs(dy)<18){key("U");return}key(Math.abs(dx)>Math.abs(dy)?(dx>0?"R":"L"):(dy>0?"D":"U"))},{passive:true});
+function size(w,h){var u=Math.floor(Math.min((Math.min(innerWidth,440)-34)/w,(innerHeight-250)/h));u=Math.max(u,10);
+ var r=window.devicePixelRatio||1;cv.style.width=w*u+"px";cv.style.height=h*u+"px";cv.width=w*u*r;cv.height=h*u*r;cx.setTransform(r,0,0,r,0,0);return u}
+function cell(x,y,u,c){cx.fillStyle=c;cx.beginPath();if(cx.roundRect)cx.roundRect(x*u+1,y*u+1,u-2,u-2,u/5);else cx.rect(x*u+1,y*u+1,u-2,u-2);cx.fill()}
+var key=function(){};
+function start(g){G=g;show(true);$("over").style.display="none";$("name").textContent=g?"方塊雨":"貪吃蛇";
+ try{$("who").value=localStorage.n||""}catch(e){}setScore(0);alive=true;clearInterval(timer);(g?rain:snake)()}
+
+/* 貪吃蛇：18 x 18 格，撞牆或咬到自己結束，越吃越快 */
+function snake(){var W=18,H=18,u=size(W,H),s=[[8,9],[7,9],[6,9]],d=[1,0],nd=d,f,ms=170;
+ pad([null,["▲","U"],null,["◀","L"],["▼","D"],["▶","R"]]);
+ function food(){do{f=[Math.random()*W|0,Math.random()*H|0]}while(s.some(function(p){return p[0]==f[0]&&p[1]==f[1]}))}
+ function draw(){cx.clearRect(0,0,W*u,H*u);cell(f[0],f[1],u,col("--acc"));s.forEach(function(p,i){cell(p[0],p[1],u,i?col("--acc2"):col("--fg"))})}
+ function step(){d=nd;var h=[s[0][0]+d[0],s[0][1]+d[1]];
+  if(h[0]<0||h[1]<0||h[0]>=W||h[1]>=H||s.some(function(p){return p[0]==h[0]&&p[1]==h[1]})){draw();end();return}
+  s.unshift(h);if(h[0]==f[0]&&h[1]==f[1]){setScore(score+10);food();if(ms>70){ms-=5;clearInterval(timer);timer=setInterval(step,ms)}}else s.pop();draw()}
+ key=function(k){var m={L:[-1,0],R:[1,0],U:[0,-1],D:[0,1]}[k];if(m&&(m[0]!=-d[0]||m[1]!=-d[1]))nd=m};
+ food();draw();timer=setInterval(step,ms)}
+
+/* 方塊雨：9 x 15 的井，方塊由 1 到 5 格組成，排滿一行消除；一次消除越多行分數越高 */
+function rain(){var W=9,H=15,u=size(W,H),b=[],p,px,py,pc,nx,ms=620,rows=0;
+ var S=[[[1]],[[1,1]],[[1,1,1]],[[1,0],[1,1]],[[1,1],[1,1]],[[1,1,1],[0,1,0]],[[1,1,0],[0,1,1]],[[1,0,1],[1,1,1]],[[0,1,0],[1,1,1],[0,1,0]],[[1,1],[1,1],[1,0]],[[1,1,1,1]]];
+ var C=["#d9622b","#2b7a78","#c2a03a","#7a5ea8","#4f8f3f","#c44d6a","#3f79b5"];
+ pad([["⟳ 旋轉","U","wide"],["◀","L"],["▼","D"],["▶","R"]]);
+ for(var y=0;y<H;y++)b.push(new Array(W).fill(0));
+ function pick(){return{m:S[Math.random()*S.length|0],c:1+(Math.random()*C.length|0)}}
+ function hit(m,x,y){for(var j=0;j<m.length;j++)for(var i=0;i<m[j].length;i++)if(m[j][i]){var X=x+i,Y=y+j;if(X<0||X>=W||Y>=H||(Y>=0&&b[Y][X]))return true}return false}
+ function spawn(){var n=nx;nx=pick();p=n.m;pc=n.c;px=(W-p[0].length)>>1;py=-p.length+1;if(hit(p,px,py)){draw();end()}}
+ function lock(){for(var j=0;j<p.length;j++)for(var i=0;i<p[j].length;i++)if(p[j][i]){if(py+j<0){draw();end();return}b[py+j][px+i]=pc}
+  var n=0;for(var y=H-1;y>=0;y--)if(b[y].every(function(v){return v})){b.splice(y,1);b.unshift(new Array(W).fill(0));n++;y++}
+  if(n){rows+=n;setScore(score+n*n*10);var t=Math.max(140,620-rows*18);if(t!=ms){ms=t;clearInterval(timer);timer=setInterval(fall,ms)}}spawn()}
+ function fall(){if(!alive)return;if(hit(p,px,py+1))lock();else py++;if(alive)draw()}
+ function rot(){var r=[];for(var i=0;i<p[0].length;i++){r.push([]);for(var j=p.length-1;j>=0;j--)r[i].push(p[j][i])}
+  [0,-1,1,-2].some(function(k){if(!hit(r,px+k,py)){p=r;px+=k;return true}})}
+ function draw(){cx.clearRect(0,0,W*u,H*u);for(var y=0;y<H;y++)for(var x=0;x<W;x++)if(b[y][x])cell(x,y,u,C[b[y][x]-1]);
+  if(alive)for(var j=0;j<p.length;j++)for(var i=0;i<p[j].length;i++)if(p[j][i]&&py+j>=0)cell(px+i,py+j,u,C[pc-1]);
+  cx.globalAlpha=.55;var m=nx.m,q=u*.42;for(var j=0;j<m.length;j++)for(var i=0;i<m[j].length;i++)if(m[j][i]){cx.fillStyle=C[nx.c-1];cx.fillRect(W*u-4-(m[0].length-i)*q,4+j*q,q-1,q-1)}cx.globalAlpha=1}
+ key=function(k){if(!alive)return;if(k=="L"&&!hit(p,px-1,py))px--;else if(k=="R"&&!hit(p,px+1,py))px++;else if(k=="U")rot();
+  else if(k=="D"){var n=0;while(!hit(p,px,py+1)){py++;n++}setScore(score+n);lock()}if(alive)draw()};
+ nx=pick();spawn();draw();timer=setInterval(fall,ms)}
+load();
+</script>
+</body>
+</html>

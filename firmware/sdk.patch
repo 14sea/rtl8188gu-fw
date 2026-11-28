@@ -1,0 +1,189 @@
+diff --git a/component/common/network/lwip/lwip_v1.4.1/port/realtek/freertos/ethernetif.c b/component/common/network/lwip/lwip_v1.4.1/port/realtek/freertos/ethernetif.c
+index f31eb84..f3105e3 100644
+--- a/component/common/network/lwip/lwip_v1.4.1/port/realtek/freertos/ethernetif.c
++++ b/component/common/network/lwip/lwip_v1.4.1/port/realtek/freertos/ethernetif.c
+@@ -206,6 +206,9 @@ static err_t low_level_output_mii(struct netif *netif, struct pbuf *p)
+ //void ethernetif_input( void * pvParameters )
+ 
+ 
++/* RTL8188GU test: if set, called for each frame from the WiFi interface before lwIP gets it (project usb_nic.c) */
++void (*wlan_rx_tap)(struct pbuf *p);
++
+ /* Refer to eCos eth_drv_recv to do similarly in ethernetif_input */
+ void ethernetif_recv(struct netif *netif, int total_len)
+ {
+@@ -239,6 +242,8 @@ void ethernetif_recv(struct netif *netif, int total_len)
+ #elif CONFIG_INIC_HOST
+ 	rltk_inic_recv(sg_list, sg_len);
+ #endif
++	if (wlan_rx_tap)
++		wlan_rx_tap(p);
+ 	// Pass received packet to the interface
+ 	if (ERR_OK != netif->input(p, netif))
+ 		pbuf_free(p);
+diff --git a/component/common/network/ssl/polarssl-1.3.8/include/polarssl/config.h b/component/common/network/ssl/polarssl-1.3.8/include/polarssl/config.h
+index 8ee3dae..f14b05e 100644
+--- a/component/common/network/ssl/polarssl-1.3.8/include/polarssl/config.h
++++ b/component/common/network/ssl/polarssl-1.3.8/include/polarssl/config.h
+@@ -1,5 +1,5 @@
+ #define CONFIG_PROJECT_CUSTOM   0
+-#define CONFIG_SSL_RSA          1
++#define CONFIG_SSL_RSA          0	/* RTL8188GU test: the server needs ECDHE-ECDSA + AES-GCM (config_all.h) */
+ 
+ #if (defined CONFIG_PLATFORM_8195A) || (defined CONFIG_PLATFORM_8711B)
+ #include "section_config.h"
+@@ -29,4 +29,5 @@
+ #else
+ #include "platform_stdlib.h"
+ #include "polarssl/config_all.h"
++#define SSL_MAX_CONTENT_LEN             5120	/* RTL8188GU test: 2 buffers of this size; the default 16384 does not fit in the heap */
+ #endif /* CONFIG_SSL_ROM */
+diff --git a/component/os/freertos/freertos_v8.1.2/Source/portable/GCC/ARM_CM4F/port.c b/component/os/freertos/freertos_v8.1.2/Source/portable/GCC/ARM_CM4F/port.c
+index b68c474..d8cd0ed 100644
+--- a/component/os/freertos/freertos_v8.1.2/Source/portable/GCC/ARM_CM4F/port.c
++++ b/component/os/freertos/freertos_v8.1.2/Source/portable/GCC/ARM_CM4F/port.c
+@@ -796,6 +796,8 @@ void vApplicationStackOverflowHook( xTaskHandle pxTask, signed char *pcTaskName
+ 	parameters have been corrupted, depending on the severity of the stack
+ 	overflow.  When this is the case pxCurrentTCB can be inspected in the
+ 	debugger to find the offending task. */
++	extern void diag_overflow(const char *name);	/* RTL8188GU test: record it and restart (project main.c) */
++	diag_overflow((const char *)pcTaskName);
+ 	DiagPrintf("\n\r[%s] STACK OVERFLOW - TaskName(%s)\n\r", __FUNCTION__, pcTaskName);
+ 	for( ;; );
+ }
+diff --git a/component/os/freertos/freertos_v8.1.2/Source/portable/MemMang/heap_5.c b/component/os/freertos/freertos_v8.1.2/Source/portable/MemMang/heap_5.c
+index 7b08578..d91bd4f 100644
+--- a/component/os/freertos/freertos_v8.1.2/Source/portable/MemMang/heap_5.c
++++ b/component/os/freertos/freertos_v8.1.2/Source/portable/MemMang/heap_5.c
+@@ -229,8 +229,20 @@ void *pvReturn = NULL;
+ 	if(pxEnd == NULL)
+ 	{
+ #if (defined CONFIG_PLATFORM_8711B)
+-		xHeapRegions[ 0 ].xSizeInBytes = (uint32_t)((uint8_t*)0x10005000 - (uint8_t*)boot_export_symbol.boot_ram_end);
+-		xHeapRegions[ 0 ].pucStartAddress = (uint8_t*)boot_export_symbol.boot_ram_end;
++		/* RTL8188GU: the boot loader in the dongle has one more function pointer in its export table
++		   (0x10002020: rdp_valid, swd_off, init1, init2, 0x08000091, boot_ram_end = 0x100027f4), so
++		   boot_export_symbol.boot_ram_end reads a flash address and the heap would start in the flash.
++		   Take the next word then, and use only an address between the boot loader RAM and image 2. */
++		{
++			uint32_t boot_end = boot_export_symbol.boot_ram_end;
++			if( ( boot_end >> 16 ) != 0x1000 )
++				boot_end = ( ( uint32_t * ) &boot_export_symbol )[ 5 ];
++			if( boot_end < 0x10002100 || boot_end > 0x10004F00 )
++				boot_end = 0x10004F00;
++			boot_end = ( boot_end + 7 ) & ~7UL;
++			xHeapRegions[ 0 ].xSizeInBytes = (uint32_t)((uint8_t*)0x10005000 - (uint8_t*)boot_end);
++			xHeapRegions[ 0 ].pucStartAddress = (uint8_t*)boot_end;
++		}
+ 
+ 		if(!IsRDPenabled()){
+ 			xHeapRegions[ 2 ].xSizeInBytes = 0x1000;
+diff --git a/component/soc/realtek/8711b/cmsis/device/app_start.c b/component/soc/realtek/8711b/cmsis/device/app_start.c
+index eaa0bd7..4eaf64e 100644
+--- a/component/soc/realtek/8711b/cmsis/device/app_start.c
++++ b/component/soc/realtek/8711b/cmsis/device/app_start.c
+@@ -127,8 +127,10 @@ end:
+ }
+ 
+ // The Main App entry point
++extern void diag_mark(u32 k, u32 v);	/* RTL8188GU test: progress marker (project main.c) */
+ void APP_Start(void)
+ {
++	diag_mark(10, 0);
+ #if CONFIG_SOC_PS_MODULE
+ 	SOCPS_InitSYSIRQ();
+ #endif
+@@ -140,6 +142,7 @@ void APP_Start(void)
+ 		(VOID*)xPortSysTickHandler);
+ #endif
+ #endif
++	diag_mark(11, 0);
+ 
+ #ifdef CONFIG_MBED_ENABLED
+ 	APP_StartMbed();
+@@ -165,6 +168,7 @@ void APP_Start(void)
+ 		"mov sp, r0\n"
+ 	);
+ 
++	diag_mark(12, 0);
+ 	main();
+ #endif // end of #if CONFIG_APP_DEMO
+ #endif  // end of else of "#ifdef CONFIG_MBED_ENABLED"
+diff --git a/component/soc/realtek/8711b/fwlib/include/rtl8710b.h b/component/soc/realtek/8711b/fwlib/include/rtl8710b.h
+index bb3edcc..33fd303 100644
+--- a/component/soc/realtek/8711b/fwlib/include/rtl8710b.h
++++ b/component/soc/realtek/8711b/fwlib/include/rtl8710b.h
+@@ -83,7 +83,7 @@
+ #define FW_INFO_RSV4        (0x00)          // the firmware information reserved
+ 
+ #define FLASH_RESERVED_DATA_BASE		0x8000  // reserve 32K for Image1
+-#define FLASH_SYSTEM_DATA_ADDR		0x9000  // reserve 32K+4K for Image1 + Reserved data
++#define FLASH_SYSTEM_DATA_ADDR		0x5000 /* RTL8188GU dongle: boot loader system data at 0x5000 */  // reserve 32K+4K for Image1 + Reserved data
+ #define FLASH_OTA1_CODE_ADDR			0xB020
+ // Flash Map for Calibration data
+ #define FLASH_CAL_DATA_BASE			0xA000
+diff --git a/component/soc/realtek/8711b/fwlib/ram_lib/startup.c b/component/soc/realtek/8711b/fwlib/ram_lib/startup.c
+index 33b6b26..511fb9a 100644
+--- a/component/soc/realtek/8711b/fwlib/ram_lib/startup.c
++++ b/component/soc/realtek/8711b/fwlib/ram_lib/startup.c
+@@ -12,6 +12,8 @@
+ #include "strproc.h"
+ #include "system_8195a.h"
+ 
++extern void diag_mark(u32 k, u32 v);	/* RTL8188GU test: progress marker in flash (project main.c) */
++
+ u32 random_seed = 0x0;
+ 
+ #if defined ( __ICCARM__ )
+@@ -203,6 +205,7 @@ VOID BOOT_Image2(VOID)
+ 	CPTest_EnterImg2Ok();
+ #endif
+ 
++	diag_mark(1, 0);
+ 	DBG_8195A("===== Enter Image 2 ====\n");
+ 
+ 	//3 0) Vendor Config function
+@@ -210,10 +213,13 @@ VOID BOOT_Image2(VOID)
+ 	u32 BssLen = (__bss_end__ - __bss_start__);
+ 
+ 	_memset((void *) __bss_start__, 0, BssLen);
++	diag_mark(2, 0);
+ 
+ 	SystemCoreClockUpdate();
++	diag_mark(3, 0);
+ 
+ 	ret = boot_export_symbol.boot_system_init1();
++	diag_mark(4, ret);
+ 
+ 	//BOOT_PlatformInit();
+ 
+@@ -236,11 +242,13 @@ VOID BOOT_Image2(VOID)
+ 	SDIOD_PIN_FCTRL(OFF);
+ #endif
+ 
++	diag_mark(5, 0);
+ 	DBG_8195A("OSC8M: %d \n", OSC8M_Get());
+ 
+ 	BOOT_Reason();
+ 
+ 	BOOT_RTC_Init();
++	diag_mark(6, 0);
+ 
+ #if (!defined(CONFIG_FPGA))
+ 	if (SYSCFG0_BDOption() != SYSCFG_BD_QFN48_MCM_8MBFlash) {
+@@ -248,11 +256,14 @@ VOID BOOT_Image2(VOID)
+ 	}
+ #endif
+ 
+-#if defined(CONFIG_WIFI_NORMAL) && defined(CONFIG_NETWORK)
++#if 0	/* RTL8188GU dongle: never write eFUSE (rtw_efuse_boot_write burns a random MAC at 0x11a if it is 0xFF) */
+ 	rtw_efuse_boot_write();
+ #endif
++	diag_mark(7, 0);
+ 	ret = boot_export_symbol.boot_system_init2();
++	diag_mark(8, ret);
+ 	
++	diag_mark(9, 0);
+ 	APP_Start();
+ 
+ #if defined ( __ICCARM__ )

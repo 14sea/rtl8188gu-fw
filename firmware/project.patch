@@ -1,0 +1,64 @@
+--- a/GCC-RELEASE/application.mk
++++ b/GCC-RELEASE/application.mk
+@@ -1,7 +1,7 @@
+ 
+ # Initialize tool chain
+ # -------------------------------------------------------------------
+-ARM_GCC_TOOLCHAIN = ../../../tools/arm-none-eabi-gcc/4_8-2014q3/bin/
++ARM_GCC_TOOLCHAIN ?= /opt/arm-gnu-toolchain/bin/
+ AMEBA_TOOLDIR	= ../../../component/soc/realtek/8711b/misc/iar_utility/common/tools/
+ FLASH_TOOLDIR = ../../../component/soc/realtek/8195a/misc/gcc_utility/
+ FLASHDOWNLOAD_TOOLDIR = ../../../component/soc/realtek/8711b/misc/gnu_utility/flash_download/image
+@@ -415,6 +415,13 @@
+ 
+ #user
+ SRC_C += ../src/main.c
++SRC_C += ../src/ap_portal.c
++SRC_C += ../src/score_store.c
++SRC_C += ../src/game_page.c
++SRC_C += ../src/usb_cd.c
++SRC_C += ../src/netblk.c
++SRC_C += ../src/usb_nic.c
++SRC_C += ../src/wifi_cfg.c
+ 
+ 
+ # Generate obj list
+@@ -431,7 +438,7 @@
+ # -------------------------------------------------------------------
+ 
+ CFLAGS =
+-CFLAGS += -DM3 -DCONFIG_PLATFORM_8711B 
++CFLAGS += -DM3 -DCONFIG_PLATFORM_8711B -DLWIP_TIMEVAL_PRIVATE=0 -include sys/time.h 
+ CFLAGS += -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -g2 -w -O2 -Wno-pointer-sign -fno-common -fmessage-length=0  -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-short-enums -DF_CPU=166000000L -std=gnu99 -fsigned-char
+ 
+ LFLAGS = 
+--- a/GCC-RELEASE/rlx8711B-symbol-v02-img2_xip1.ld
++++ b/GCC-RELEASE/rlx8711B-symbol-v02-img2_xip1.ld
+@@ -16,7 +16,7 @@
+ 	XIPBOOT (rx)  :			ORIGIN = 0x08000000+0x20, LENGTH = 0x04000-0x20	/* XIPBOOT: 32k, 32 Bytes resvd for header*/
+ 	XIPSYS (r) :			ORIGIN = 0x08009000, LENGTH = 0x1000	/* XIPSYS: 4K system data in flash */
+ 	XIPCAL (r) :			ORIGIN = 0x0800A000, LENGTH = 0x1000	/* XIPCAL: 4K calibration data in flash */
+-	XIP1 (rx)  : 			ORIGIN = 0x0800B000+0x20, LENGTH = 0x75000-0x20	/* XIP1: 468k, 32 Bytes resvd for header */
++	XIP1 (rx)  : 			ORIGIN = 0x08100000+0x20, LENGTH = 0xF0000-0x20	/* XIP1: 468k, 32 Bytes resvd for header */
+ 	XIP2 (rx)  : 			ORIGIN = 0x08080000+0x20, LENGTH = 0x75000-0x20	/* XIP2: 468k, 32 Bytes resvd for header */
+ }
+ 
+--- a/inc/FreeRTOSConfig.h
++++ b/inc/FreeRTOSConfig.h
+@@ -94,7 +94,7 @@
+ //#define configSYSTICK_CLOCK_HZ			32768
+ #define configMINIMAL_STACK_SIZE		( ( unsigned short ) 512 )
+ #ifdef CONFIG_WIFI_EN
+-#define configTOTAL_HEAP_SIZE			( ( size_t ) ( 100 * 1024 ) )
++#define configTOTAL_HEAP_SIZE			( ( size_t ) ( 124 * 1024 ) )	/* RTL8188GU test: 100 KB + TLS */
+ #else
+ #define configTOTAL_HEAP_SIZE			( ( size_t ) ( 20 * 1024 ) )
+ #endif
+@@ -171,6 +171,7 @@
+ #define INCLUDE_vTaskSuspend			1
+ #define INCLUDE_vTaskDelayUntil			1
+ #define INCLUDE_vTaskDelay				1
++#define INCLUDE_uxTaskGetStackHighWaterMark	1	/* RTL8188GU test */
+ #define INCLUDE_pcTaskGetTaskName       1
+ #define INCLUDE_xTimerPendFunctionCall 	1
+ 

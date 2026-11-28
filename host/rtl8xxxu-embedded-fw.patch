@@ -1,0 +1,112 @@
+--- a/core.c	2026-11-28 18:21:06.298230802 +0000
++++ b/core.c	2026-11-28 18:21:14.214644494 +0000
+@@ -2104,31 +2104,44 @@
+ 	return ret;
+ }
+ 
++#include "embedded_fw.h"
++#include <linux/sysfs.h>
++#include <linux/unaligned.h>
++
+ int rtl8xxxu_load_firmware(struct rtl8xxxu_priv *priv, const char *fw_name)
+ {
+ 	struct device *dev = &priv->udev->dev;
+-	const struct firmware *fw;
++	const struct firmware *fw = NULL;
++	const u8 *data = NULL;
++	size_t size = 0;
+ 	int ret = 0;
+ 	u16 signature;
++	int i;
+ 
+ 	dev_info(dev, "%s: Loading firmware %s\n", DRIVER_NAME, fw_name);
+-	if (request_firmware(&fw, fw_name, &priv->udev->dev)) {
+-		dev_warn(dev, "request_firmware(%s) failed\n", fw_name);
+-		ret = -EAGAIN;
+-		goto exit;
+-	}
+-	if (!fw) {
+-		dev_warn(dev, "Firmware data not available\n");
+-		ret = -EINVAL;
+-		goto exit;
++	/* WSL2: the kernel cannot read the distro's /lib/firmware, so some firmware is built into the module */
++	for (i = 0; i < ARRAY_SIZE(rtl8xxxu_embedded_fw); i++)
++		if (!strcmp(rtl8xxxu_embedded_fw[i].name, fw_name)) {
++			data = rtl8xxxu_embedded_fw[i].data;
++			size = rtl8xxxu_embedded_fw[i].size;
++			dev_info(dev, "%s: using firmware built into the module\n", DRIVER_NAME);
++		}
++	if (!data) {
++		if (request_firmware(&fw, fw_name, &priv->udev->dev)) {
++			dev_warn(dev, "request_firmware(%s) failed\n", fw_name);
++			ret = -EAGAIN;
++			goto exit;
++		}
++		data = fw->data;
++		size = fw->size;
+ 	}
+ 
+-	priv->fw_data = kmemdup(fw->data, fw->size, GFP_KERNEL);
++	priv->fw_data = kmemdup(data, size, GFP_KERNEL);
+ 	if (!priv->fw_data) {
+ 		ret = -ENOMEM;
+ 		goto exit;
+ 	}
+-	priv->fw_size = fw->size - sizeof(struct rtl8xxxu_firmware_header);
++	priv->fw_size = size - sizeof(struct rtl8xxxu_firmware_header);
+ 
+ 	signature = le16_to_cpu(priv->fw_data->signature);
+ 	switch (signature & 0xfff0) {
+@@ -7789,6 +7802,35 @@
+ 	},
+ };
+ 
++/*
++ * Read-only window into the chip's 16 bit register and memory space for host/rtl_window.py:
++ * the file "rtl_regs" of the USB interface, file offset = address. Each read is one USB vendor request that
++ * the chip's USB hardware answers (the same request that the driver uses for its register reads), 4 bytes at a
++ * time, so offset and length must be multiples of 4. Nothing is written to the chip.
++ */
++static ssize_t rtl8xxxu_window_read(struct file *filp, struct kobject *kobj,
++				    const struct bin_attribute *attr, char *buf,
++				    loff_t off, size_t count)
++{
++	struct usb_interface *intf = to_usb_interface(kobj_to_dev(kobj));
++	struct ieee80211_hw *hw = usb_get_intfdata(intf);
++	struct rtl8xxxu_priv *priv;
++	size_t done;
++
++	if (!hw || (off & 3) || (count & 3) || !count)
++		return -EINVAL;
++	priv = hw->priv;
++	for (done = 0; done < count; done += 4)
++		put_unaligned_le32(rtl8xxxu_read32(priv, off + done), buf + done);
++	return done;
++}
++
++static const struct bin_attribute rtl8xxxu_window_attr = {
++	.attr = { .name = "rtl_regs", .mode = 0444 },
++	.size = 0x10000,
++	.read = rtl8xxxu_window_read,
++};
++
+ static int rtl8xxxu_probe(struct usb_interface *interface,
+ 			  const struct usb_device_id *id)
+ {
+@@ -7997,6 +8039,8 @@
+ 
+ 	rtl8xxxu_init_led(priv);
+ 	rtl8xxxu_debugfs_init(priv);
++	if (sysfs_create_bin_file(&interface->dev.kobj, &rtl8xxxu_window_attr))
++		dev_warn(&udev->dev, "no rtl_regs file\n");
+ 
+ 	return 0;
+ 
+@@ -8023,6 +8067,7 @@
+ 	hw = usb_get_intfdata(interface);
+ 	priv = hw->priv;
+ 
++	sysfs_remove_bin_file(&interface->dev.kobj, &rtl8xxxu_window_attr);
+ 	rtl8xxxu_deinit_led(priv);
+ 
+ 	ieee80211_unregister_hw(hw);

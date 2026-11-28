@@ -1,0 +1,49 @@
+#!/bin/bash
+# Write an OTA2 image and only then select it, with retries for usbip drops.
+#   flash_ota2.sh IMAGE.bin OFFSET SYSDATA.bin EXPECTED_SELE BUSID
+# Each attempt resumes (rtl_flash.py skips sectors that are already equal). Before an attempt: attach the dongle
+# if it is missing, and put the SysTick vector back if an interrupted run left the flash stub hooked in.
+# The system data (OTA2 select) is written only after the image write succeeded; then the select word is checked.
+# No "set -e": every step is checked explicitly.
+IMG=$1 OFF=$2 SYS=$3 SELE=$4 BUSID=$5
+cd "$(dirname "$0")/.." || exit 1
+USBIPD="/mnt/c/Program Files/usbipd-win/usbipd.exe"
+
+attach() {
+    lsusb | grep -q 0bda:b711 && return 0
+    (cd /mnt/c && timeout 40 "$USBIPD" attach --wsl --busid "$BUSID" >/dev/null 2>&1)
+    for i in $(seq 1 20); do lsusb | grep -q 0bda:b711 && return 0; sleep 1; done
+    return 1
+}
+
+repair() {
+    python3 - <<'PYEOF'
+from rtl_mem import Dongle
+with Dongle() as d:
+    v = d.bus_read32(0x1000003c)
+    if v != 0x10005dfd:
+        if v == 0x1003e001 and d.bus_read32(0x1003e100) == 0 and d.bus_read32(0x1003e10c) == 0x10005dfd:
+            d.bus_write32(0x1000003c, 0x10005dfd)
+            print("repair: SysTick vector put back")
+        else:
+            raise SystemExit("repair: unexpected SysTick vector %#x, stop" % v)
+PYEOF
+}
+
+ok=0
+for attempt in 1 2 3 4 5 6; do
+    echo "=== attempt $attempt $(date +%T)"
+    attach || { echo "dongle not attached"; sleep 5; continue; }
+    repair || exit 1
+    if python3 -u rtl_flash.py write "$OFF" "$IMG"; then ok=1; break; fi
+    echo "write failed, retrying"
+    sleep 3
+done
+if [ $ok != 1 ]; then echo "IMAGE WRITE FAILED: OTA2 not selected"; exit 1; fi
+echo "=== image complete, now selecting OTA2"
+attach || { echo "dongle not attached: OTA2 not selected"; exit 1; }
+repair || exit 1
+python3 -u rtl_flash.py write 0x5000 "$SYS" --allow-sysdata || { echo "SYSDATA WRITE FAILED"; exit 1; }
+got=$(python3 rtl_mem.py r32 0x08005004 1 | awk '{print $2}')
+echo "select word now $got (expected $SELE)"
+[ "$got" = "$SELE" ] && echo ALL-OK || { echo "SELECT WORD NOT AS EXPECTED"; exit 1; }
