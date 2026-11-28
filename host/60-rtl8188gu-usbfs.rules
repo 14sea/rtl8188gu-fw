@@ -1,0 +1,12 @@
+# RTL8188GU dongle on a Linux computer that is used to write its flash (rtl8188gu-fw).
+#   sudo cp host/60-rtl8188gu-usbfs.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# Then connect the dongle again. Remove the file when the work is done: with it, NetworkManager does not use
+# the dongle as a WiFi adapter.
+#
+# 1. The tools (rtl_mem.py, rtl_flash.py, rtl_reset.py) can use the device through usbfs with no root.
+#    Both USB IDs: 0bda:1a2b (driver CD-ROM mode) and 0bda:b711 (WiFi mode).
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bda", ATTR{idProduct}=="b711|1a2b", MODE="0666"
+# 2. NetworkManager leaves the WiFi interface of the dongle alone, so it stays down. The kernel driver and the
+#    tools use the same register channel of the chip. While the interface is down the driver does not use it;
+#    a driver that operates the radio (scan, connection) can change a register between two steps of a tool.
+SUBSYSTEM=="net", ACTION=="add", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="b711", ENV{NM_UNMANAGED}="1"

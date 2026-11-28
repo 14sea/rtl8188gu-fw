@@ -5,7 +5,10 @@
 # if it is missing, and put the SysTick vector back if an interrupted run left the flash stub hooked in.
 # The system data (OTA2 select) is written only after the image write succeeded; then the select word is checked.
 # No "set -e": every step is checked explicitly.
-IMG=$1 OFF=$2 SYS=$3 SELE=$4 BUSID=$5
+START=$PWD
+abspath() { case "$1" in /*) echo "$1" ;; *) echo "$START/$1" ;; esac; }     # file names are relative to the caller's directory
+IMG=$(abspath "$1") OFF=$2 SYS=$(abspath "$3") SELE=$4 BUSID=$5
+[ -f "$IMG" ] && [ -f "$SYS" ] || { echo "usage: flash_ota2.sh IMAGE.bin OFFSET SYSDATA.bin EXPECTED_SELE BUSID (file not found)"; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
 USBIPD="/mnt/c/Program Files/usbipd-win/usbipd.exe"
 

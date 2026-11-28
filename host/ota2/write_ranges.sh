@@ -4,6 +4,8 @@
 # It does not touch the system data: use flash_ota2.sh for the image that must be selected.
 # No "set -e": every step is checked explicitly. Ends with RANGES-OK or with RANGE WRITE FAILED.
 BUSID=$1; shift
+START=$PWD
+abspath() { case "$1" in /*) echo "$1" ;; *) echo "$START/$1" ;; esac; }     # file names are relative to the caller's directory
 cd "$(dirname "$0")/.." || exit 1
 USBIPD="/mnt/c/Program Files/usbipd-win/usbipd.exe"
 attach() {
@@ -26,7 +28,8 @@ with Dongle() as d:
 PYEOF
 }
 while [ $# -ge 2 ]; do
-    OFF=$1 FILE=$2; shift 2
+    OFF=$1 FILE=$(abspath "$2"); shift 2
+    [ -f "$FILE" ] || { echo "no file $FILE"; exit 1; }
     FLAG=
     case "${1:-}" in --allow-*) FLAG=$1; shift ;; -) shift ;; esac
     ok=0

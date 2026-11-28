@@ -88,18 +88,22 @@ docs/TODO.md          work that is not done, and a record of what is done
 ## Requirements
 
 - An RTL8188GU dongle (USB ID 0bda:1a2b as a CD-ROM, 0bda:b711 as a WiFi dongle).
-- Linux with the kernel driver `rtl8xxxu`. The dongle must be in WiFi mode. The tools use usbfs, so they
-  need a udev rule or root.
+- Linux with the kernel driver `rtl8xxxu`. The dongle must be in WiFi mode and its network interface must be
+  down. Install `host/60-rtl8188gu-usbfs.rules` (the file tells you how): then the tools can use the dongle with
+  no root, and NetworkManager does not set the interface up. The kernel driver and the tools use the same
+  register channel of the chip. Do not write the flash while the driver operates the radio.
 - Python 3. For the image tools: `pip install keystone-engine capstone`. For the stub test: `unicorn`.
 - Arm GNU Toolchain 13.3.rel1 (`arm-none-eabi`).
 - The Realtek SDK, revision 63d5484 of `Ameba-AIoT/ameba-rtos-1` (see `firmware/setup_sdk.sh`).
 
-All work was done in WSL2 with usbipd-win. The scripts `flash_ota2.sh`, `write_ranges.sh` and `run_test.sh`
-call `usbipd.exe`. On a Linux computer with a real USB port, use `rtl_flash.py` directly. This was not tested.
+Most of the work was done in WSL2 with usbipd-win. The procedure below was also done from a new clone on a
+computer with Ubuntu 26.04 and no WSL. `flash_ota2.sh` and `write_ranges.sh` call `usbipd.exe` only when the
+dongle is not there, so they operate on such a computer too (`write_ranges.sh` was not run there).
+`run_test.sh` is for WSL only: on a Linux computer use `rtl_reset.py`.
 
 ## Procedure
 
-1. Make a backup. This takes approximately 10 minutes.
+1. Make a backup. This takes 5 to 10 minutes.
    ```
    mkdir backup
    python3 host/rtl_mem.py dump 0x08000000 2097152 backup/flash.bin
@@ -137,6 +141,7 @@ firmware is selected before the new stub runs.
   phones and computers show the page by themselves.
 - `/` the page. `/s` the high scores. `/d` a diagnosis page. `/x?k=KEY` selects the vendor firmware for the
   next power-on. `setup_sdk.sh` makes a random KEY for your copy (`inc/portal_key.h` in the SDK project).
+  `host/ota2/ap_vendor.sh` does this request from a second WiFi adapter.
 
 ## How the resident start works
 
@@ -166,10 +171,11 @@ firmware is resident, but for the one bit that goes back to the vendor firmware.
 ## What was tested, and what was not
 
 Tested on one dongle (RTL8710BU rev A, SMIC, ROM version 1): all the tests above; power from a USB charger;
-the way back with the plug-in procedure (three times); the high scores after power-off.
+the way back with the plug-in procedure (three times) and with `/x`; the high scores after power-off; the
+full procedure from a new clone on a second computer (Ubuntu 26.04, no WSL), where the image had the same
+SHA-256 as the image from the first computer.
 
-Not tested: a second dongle; a Linux computer with no WSL; `/x` with the correct key; the network bridge and
-the CD-ROM as resident images.
+Not tested: a second dongle; the network bridge and the CD-ROM as resident images.
 
 ## License
 

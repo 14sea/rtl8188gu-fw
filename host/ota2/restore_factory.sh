@@ -7,7 +7,9 @@
 # (0x0000-0x1FFF), the system data (0x5000) and the vendor firmware (0x8000-0xFFFF) are not written here; check
 # them with a full dump (rtl_mem.py dump 0x08000000 0x200000 FILE, then compare with the backup).
 # Each attempt continues where the one before stopped (usbip can drop in a long write). No "set -e".
-BACKUP=$1 BUSID=$2
+case "$1" in /*) BACKUP=$1 ;; *) BACKUP=$PWD/$1 ;; esac      # relative to the caller's directory
+BUSID=$2
+[ -f "$BACKUP" ] || { echo "usage: restore_factory.sh BACKUP.bin BUSID (file not found)"; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
 USBIPD="/mnt/c/Program Files/usbipd-win/usbipd.exe"
 T=$(mktemp -d)

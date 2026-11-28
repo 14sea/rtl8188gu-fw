@@ -81,17 +81,21 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 ## 需要的東西
 
 - 一塊 RTL8188GU 網卡（USB ID：光驅形態 0bda:1a2b，網卡形態 0bda:b711）。
-- 帶內核驅動 `rtl8xxxu` 的 Linux。網卡必須處於網卡形態。工具使用 usbfs，所以需要 udev 規則或 root 權限。
+- 帶內核驅動 `rtl8xxxu` 的 Linux。網卡必須處於網卡形態，並且它的網絡接口必須是 down。請安裝
+  `host/60-rtl8188gu-usbfs.rules`（文件裡有安裝方法）：之後工具不用 root 就能訪問網卡，NetworkManager 也不會把接口
+  設成 up。內核驅動和這些工具共用芯片上同一條寄存器通道，驅動在使用無線功能時不要寫 flash。
 - Python 3。映像工具需要 `pip install keystone-engine capstone`；啟動樁的測試需要 `unicorn`。
 - Arm GNU Toolchain 13.3.rel1（`arm-none-eabi`）。
 - Realtek SDK：`Ameba-AIoT/ameba-rtos-1` 的 63d5484 版本（見 `firmware/setup_sdk.sh`）。
 
-全部工作是在 WSL2 加 usbipd-win 的環境裡做的。`flash_ota2.sh`、`write_ranges.sh`、`run_test.sh` 這幾個腳本
-會調用 `usbipd.exe`。在有真實 USB 口的 Linux 電腦上，請直接使用 `rtl_flash.py`；這種用法沒有測試過。
+大部分工作是在 WSL2 加 usbipd-win 的環境裡做的。下面的操作步驟也在一台不帶 WSL 的 Ubuntu 26.04 電腦上，
+從全新克隆的倉庫完整做過一遍。`flash_ota2.sh` 和 `write_ranges.sh` 只在找不到網卡時才調用 `usbipd.exe`，
+所以在這種電腦上同樣可用（`write_ranges.sh` 沒有在那台電腦上跑過）。`run_test.sh` 只適用於 WSL：
+在普通 Linux 電腦上請用 `rtl_reset.py`。
 
 ## 操作步驟
 
-1. 備份。大約需要 10 分鐘。
+1. 備份。需要 5 到 10 分鐘。
    ```
    mkdir backup
    python3 host/rtl_mem.py dump 0x08000000 2097152 backup/flash.bin
@@ -126,6 +130,7 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 - 所有域名都解析到 192.168.4.1；對其他網站的 HTTP 請求都被重定向到遊戲頁面，所以手機和電腦會自動彈出頁面。
 - `/` 遊戲頁面；`/s` 排行榜；`/d` 診斷頁面；`/x?k=KEY` 讓下一次上電啟動原廠固件。
   `setup_sdk.sh` 會為你的副本生成一個隨機的 KEY（SDK 工程裡的 `inc/portal_key.h`）。
+  `host/ota2/ap_vendor.sh` 可以用第二塊無線網卡發出這個請求。
 
 ## 常駐啟動是怎麼工作的
 
@@ -152,9 +157,10 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 ## 測過什麼，沒測過什麼
 
 在一塊網卡上測過（RTL8710BU rev A，SMIC，ROM 版本 1）：上面的全部測試；用 USB 充電器供電；
-用拔插的方法退回原廠（三次）；斷電後排行榜仍在。
+用拔插的方法（三次）和用 `/x` 退回原廠；斷電後排行榜仍在；在第二台電腦（Ubuntu 26.04，不帶 WSL）上
+從全新克隆的倉庫完整走一遍流程，得到的映像和第一台電腦上的 SHA-256 相同。
 
-沒有測過：第二塊網卡；不經 WSL 的 Linux 電腦；用正確密鑰訪問 `/x`；把網絡橋接和光驅做成常駐映像。
+沒有測過：第二塊網卡；把網絡橋接和光驅做成常駐映像。
 
 ## 許可
 
