@@ -1,7 +1,9 @@
 #!/bin/bash
 # Write several files to the dongle's flash, each with retries for usbip drops (the same way as flash_ota2.sh).
 #   write_ranges.sh BUSID OFFSET FILE [FLAG] [OFFSET FILE [FLAG] ...]      FLAG: a --allow-... option of rtl_flash.py, or "-"
-# It does not touch the system data: use flash_ota2.sh for the image that must be selected.
+# It does not touch the system data: use flash_ota2.sh for the image that must be selected. It refuses
+# --allow-sysdata, and it stops before the first write if an OTA2 image is selected on the dongle now
+# (ota2/check_write.py idle): a write over the selected image could stop the next start in the boot loader.
 # No "set -e": every step is checked explicitly. Ends with RANGES-OK or with RANGE WRITE FAILED.
 BUSID=$1; shift
 START=$PWD
@@ -27,6 +29,12 @@ with Dongle() as d:
             raise SystemExit("repair: unexpected SysTick vector %#x, stop" % v)
 PYEOF
 }
+for a in "$@"; do
+    [ "$a" = --allow-sysdata ] && { echo "write_ranges.sh does not write the system data: use flash_ota2.sh"; exit 1; }
+done
+attach || { echo "dongle not attached: nothing written"; exit 1; }
+repair || exit 1
+python3 -I ota2/check_write.py idle || { echo "CHECK FAILED: nothing written"; exit 1; }
 while [ $# -ge 2 ]; do
     OFF=$1 FILE=$(abspath "$2"); shift 2
     [ -f "$FILE" ] || { echo "no file $FILE"; exit 1; }

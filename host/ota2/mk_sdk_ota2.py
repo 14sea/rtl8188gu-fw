@@ -79,11 +79,39 @@ def symbol(axf, name):
     raise SystemExit("symbol %s not found" % name)
 
 
+def section_vma(axf, name):
+    for line in subprocess.run([TOOL + "objdump", "-h", axf], check=True, capture_output=True, text=True).stdout.splitlines():
+        p = line.split()
+        if len(p) >= 4 and p[1] == name:
+            return int(p[3], 16)
+    raise SystemExit("section %s not found" % name)
+
+
+def write_new(path, data):
+    """write the file under a temporary name first: a failed run leaves no file that looks good"""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def header(size, load):
     return SIG + struct.pack("<II", size, load) + b"\xff" * 16
 
 
 def main(axf, backup, outdir, sele, mode="oneshot"):
+    s2 = sele & (sele - 1)
+    if sele == 0:
+        raise SystemExit("--sele 0: the select word has no 1 bit left, OTA2 cannot be selected again")
+    if mk_ota2.lowest(sele) % 2:
+        raise SystemExit("--sele %#010x: this value does not select the vendor firmware (OTA1); give the select "
+                         "word that the dongle has now (rtl_mem.py r32 0x08005004 1)" % sele)
+    if mk_ota2.lowest(s2) is None or mk_ota2.lowest(s2) % 2 == 0:
+        raise SystemExit("--sele %#010x: when its lowest 1 bit is cleared, the next 1 bit is at an even index (or "
+                         "there is none), so OTA2 is not selected. This tool clears one bit only." % sele)
+    if section_vma(axf, ".xip_image2.text") != XIP_LOAD:
+        raise SystemExit("the XIP code of %s is linked at %#x, not at %#x: is project.patch applied?"
+                         % (axf, section_vma(axf, ".xip_image2.text"), XIP_LOAD))
     os.makedirs(outdir, exist_ok=True)
     xip = section(axf, [".xip_image2.text"], os.path.join(outdir, "xip.bin"))
     ram = bytearray(section(axf, [".ram_image2.entry", ".ram_image2.text", ".ram_image2.data"], os.path.join(outdir, "ram.bin")))
@@ -119,14 +147,18 @@ def main(axf, backup, outdir, sele, mode="oneshot"):
     flash = bytearray(open(backup, "rb").read())
     struct.pack_into("<II", flash, 0x5000, 0x08000000 + OTA2_BASE, sele)
     sysdata = bytearray(b"\xff" * 4096)
-    struct.pack_into("<II", sysdata, 0, 0x08000000 + OTA2_BASE, sele & (sele - 1))
-    open(os.path.join(outdir, "ota2_%#x.bin" % OTA2_BASE), "wb").write(img)
-    open(os.path.join(outdir, "sysdata_0x5000.bin"), "wb").write(sysdata)
+    struct.pack_into("<II", sysdata, 0, 0x08000000 + OTA2_BASE, s2)
     new = bytearray(flash)
     new[OTA2_BASE:OTA2_BASE + len(img)] = img
     new[0x5000:0x6000] = sysdata
     slot, e, load, r = mk_ota2.boot_check(bytes(new))
-    s2 = sele & (sele - 1)
+    if slot != "OTA2" or e != stub_at | 1:
+        raise SystemExit("after the writes the boot loader would start %s at %#x, not the stub at %#x" % (slot, e, stub_at | 1))
+    # the bytes of the XIP code at its run address must be the ones from the axf
+    if new[XIP_LOAD - 0x08000000:XIP_LOAD - 0x08000000 + len(xip)] != xip:
+        raise SystemExit("the XIP code is not at its run address in the image")
+    write_new(os.path.join(outdir, "ota2_%#x.bin" % OTA2_BASE), img)
+    write_new(os.path.join(outdir, "sysdata_0x5000.bin"), sysdata)
     print("XIP %d bytes @%#x, RAM %d bytes @%#x; image %d bytes = %d sectors at flash %#x..%#x"
           % (len(xip_p), XIP_LOAD, len(ram), RAM_LOAD, len(img), len(img) // 4096, OTA2_BASE, OTA2_BASE + len(img)))
     if mode == "resident":
@@ -134,9 +166,6 @@ def main(axf, backup, outdir, sele, mode="oneshot"):
               "to go back to OTA1)" % (slot, e, sele, s2))
     else:
         print("after writes: boots %s, entry %#x; SELE %#010x -> %#010x -> (stub) %#010x" % (slot, e, sele, s2, s2 & (s2 - 1)))
-    assert slot == "OTA2" and e == stub_at | 1
-    # the bytes of the XIP code at its run address must be the ones from the axf
-    assert new[XIP_LOAD - 0x08000000:XIP_LOAD - 0x08000000 + len(xip)] == xip
 
 
 if __name__ == "__main__":

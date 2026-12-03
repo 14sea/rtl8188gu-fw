@@ -6,9 +6,13 @@ Paths that start with `ota2/` are in `host/ota2/`.
 
 Status and facts: see the `ota2/` scripts, the notes in each script header, and the SDK project sources in
 `firmware/src/`. This list was put in a new order on
-2026-11-28; the old item numbers are given in the "Done" part.
+2026-11-28; the old item numbers are given in the "Done" part. Updated on 2026-12-03.
 
-## State (2026-11-28)
+## State (2026-12-03)
+
+The dongle has the vendor firmware again since 2026-11-29: the flash was written back from the backup. None of
+our images is on it now. The changes of 2026-12-03 (see "Changes not tested on the dongle" below) did not run
+on the dongle.
 
 Two functions operate in an SDK firmware of our own. The two are one-shot test images (OTA2): the dongle goes
 back to the vendor firmware at the next start.
@@ -21,16 +25,16 @@ back to the vendor firmware at the next start.
 
 - **Resident game access point** (2026-11-28; `ap_portal.c`, `score_store.c`, image `ota2/out30`). The dongle
   needs only a 5 V supply. It makes the open network `Dongle-Arcade` with a captive portal and one page with two
-  games; the high scores stay in flash sector 0x7000. This is the firmware on the dongle now. The image is
+  games; the high scores stay in flash sector 0x7000. It was on the dongle from 2026-11-28 to 2026-11-29. The image is
   resident with the stub of `ota2/stub_resident.py`: start counters in flash sector 0x3000, and the vendor
   firmware comes back after three starts in sequence that did not operate for 10 s (the user can do this on
   purpose: plug in and pull out three times), or after `http://192.168.4.1/x?k=KEY`. The CD area is an empty
-  disc now. This is item 4 (resident firmware with a way back) and a part of item 8, done in a different way
-  than the list below says. Tests: `ota2/ap_test.sh` (needs a second WiFi adapter in WSL).
+  disc in that image. This is the item "resident firmware with a way back" of the 2026-11-28 list (now removed) and a part of
+  item 8, done in a different way than the list below says. Tests: `ota2/ap_test.sh` (needs a second WiFi adapter in WSL).
 
 What the network bridge is for: a Linux with a full WiFi software stack does not need it. With the vendor firmware
 the dongle operates on Ubuntu 26.04 (kernel 7.0) with no installation (test on 2026-11-28: interface 3 s after the
-plug, download at 5.9 MB/s, the same as the built-in card; script `rtl8188gu_nettest.sh`). The bridge is for
+plug, download at 5.9 MB/s, the same as the built-in card; the test script is not in this repository). The bridge is for
 systems that have only the kernel driver cdc_subset (an initramfs such as esp32-ramboot Stage 1, an installer,
 an old kernel), and for networks where the dongle must do the login itself (item 2).
 
@@ -63,11 +67,15 @@ Limits of the hardware that we know:
    - The CD function with the CD drivers of Linux and Windows (only `ota2/cd_client.py` read it).
    - Boot of a computer from the CD (OptiPlex 980: legacy BIOS; M91p: UEFI). The USB device comes 15 s after
      the start, possibly too late for the BIOS; then the CD must start at once and answer "not ready".
-4. **Resident firmware** (no one-shot select reset). Only after items 1 to 3 are stable. First design a way
-   back to the vendor firmware that does not need the host write path, for example: the firmware selects the
-   vendor image again when the host sends a command, or when it starts three times without a host.
-5. **Configuration without a host tool.** With no configuration in the flash the dongle makes an access point
-   with a small web page for the WiFi name and password. Access point mode is not tested.
+4. **Configuration without a host tool.** With no configuration in the flash the dongle makes an access point
+   with a small web page for the WiFi name and password. Access point mode operates (the game firmware); the
+   page for the WiFi name and password is not written. The network bridge and the game firmware use the same
+   sector 0x7000: one firmware with the two functions needs a new sector plan.
+5. **Tests on the dongle of the changes of 2026-12-03** (see below). First as a one-shot image, then resident.
+   - Game firmware: scores appear in `/s` at once, and are in the flash after 30 s (power off after 40 s).
+   - A client that opens a connection and sends nothing: the page must still load for a second client.
+   - A client that sends many scores: the erase limit (16 erases, then RAM only).
+   - `flash_ota2.sh`: the checks must pass with a correct image and stop with a wrong select word.
 6. **Network bridge: IPv6 and transfer rate.** IPv6 does not operate (neighbor discovery is not translated).
    The rate is 2.5 MB/s in one download test; the task looks for host frames each 1 ms.
 7. **WiFi CD: transfer rate.** 45 KB/s now (one request of 4 KB each 90 ms). Ideas: a larger TLS record buffer,
@@ -83,15 +91,37 @@ Limits of the hardware that we know:
      the state of a computer and start it.
    - **Spectrum monitor.** The dongle does the 2.4 GHz power spectrum scan of item 9 at intervals and sends
      the result to the server. The scan function must operate first (item 9).
-   What a stand-alone dongle needs before these: the resident firmware with a way back (item 4), a way to give
-   it the WiFi name and password with no host (item 5), and the time from the network (it has no clock; the
-   certificate check does not look at the dates now).
+   What a stand-alone dongle needs before these: the resident firmware with a way back (done, see "State"), a
+   way to give it the WiFi name and password with no host (item 4), and the time from the network (it has no
+   clock; the certificate check does not look at the dates now).
 9. **Measurement functions.**
    - Report the WiFi scan result to the host (the scan is tested).
    - Capture of 802.11 frames (SDK promiscuous mode, in the build) through the network interface. Not tested.
    - 2.4 GHz spectrum scan on the M4 (PSD): BB 0x808 tone index [9:0] + trigger bit 22, report 0x8B4 [15:0],
      128 points per 20 MHz, RF reg 0x18 selects the channel (vendor driver McMCCRU/rtl8188gu,
      hal/phydm/phydm_psd.c). M4 view of the WLAN registers: 0x40080000. Not tested.
+
+## Changes not tested on the dongle (2026-12-03)
+
+After a review of the full repository. Host tests and the audit pass; nothing ran on the dongle.
+
+- `score_store.c`, `ap_portal.c`: a score goes into the RAM list; `score_flush()` writes to the flash at most
+  each 30 s; not more than 16 erases after each start. A power cut in a compaction can still lose older
+  scores (the host test shows this in some cases); it does not make text that is not valid.
+- `ap_portal.c`: the time limits of the web server (5 s for the request, 15 s for the answer); the answer is
+  sent with `MSG_DONTWAIT` (lwIP 1.4.1 has no send time limit).
+- `main.c`: all writes to the result sector go through `flash_word()`, which checks the offset.
+  `wifi_cfg.c`: one erase function.
+- `firmware/audit.py` (new, `audit.sh` calls it): exact list of the functions that write, one erase call with
+  constant arguments, addresses of dangerous functions in literal data (also ROM functions, from the .axf),
+  eFUSE. Tested: the three firmware modes pass; nine changed disassemblies with a bad operation all fail.
+- `host/ota2/check_write.py` (new): checks of `flash_ota2.sh` before the write and of the select word after it
+  (compared as a number); `write_ranges.sh` refuses `--allow-sysdata` and stops if OTA2 is selected.
+  Tested with flash image files only.
+- `rtl_mem.py`: stops with more than one dongle (`RTL_USB_DEV` selects one).
+- `mk_sdk_ota2.py`, `mk_ota2.py`: all checks before the output files are written; the files are written
+  under a temporary name first. With the old source, `mk_sdk_ota2.py --resident` makes the same image as
+  `out30`, byte for byte.
 
 ## Not possible, or not useful
 
@@ -107,7 +137,7 @@ Limits of the hardware that we know:
 ## Done
 
 - **Test cycle without unplug** (2026-11-28): `rtl_reset.py` restarts the chip from the host (RAM only); the test
-  images restart themselves; `ota2/flash_ota2.sh`, `ota2/recover_and_flash.sh`, `ota2/run_test.sh`,
+  images restart themselves; `ota2/flash_ota2.sh`, `ota2/run_test.sh`,
   `ota2/scan_read.py`. A new image takes about 5 minutes to write; to run the same image again takes 90 s.
 - **M4 WiFi stack** (old item 3; images `out9`, `out10`): Ameba-Z SDK lib_wlan runs on this chip. Scan,
   connection to WPA2 in 2.6 s, DHCP, HTTP download of 1 MB at 192 KB/s with lwIP in the firmware.

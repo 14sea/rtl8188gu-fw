@@ -99,25 +99,31 @@ def main(backup, outdir, sele=0xFFFFFFFF, marker=b"USB Disk OTA2-ok", skip_cd=Fa
     flash = bytes(flash)
     assert len(flash) == 0x200000
     here = os.path.dirname(os.path.abspath(__file__))
+    if not os.path.exists(os.path.join(here, "ota2_stub.hex")):
+        raise SystemExit("no ota2_stub.hex: make it first with  python3 ota2_stub_asm.py > ota2_stub.hex")
     stub = bytes.fromhex(open(os.path.join(here, "ota2_stub.hex")).read().strip())
     ota2 = build(flash, stub, marker, skip_cd)
     sysdata = bytearray(b"\xff" * 4096)
     struct.pack_into("<II", sysdata, 0, 0x08000000 + OTA2, sele & (sele - 1))
-    os.makedirs(outdir, exist_ok=True)
-    open(os.path.join(outdir, "ota2_0x11000.bin"), "wb").write(ota2)
-    open(os.path.join(outdir, "sysdata_0x5000.bin"), "wb").write(sysdata)
 
-    # the flash as it will be after both writes
+    # the flash as it will be after both writes: all checks before the output files are written
     new = bytearray(flash)
     new[OTA2:OTA2 + len(ota2)] = ota2
     new[0x5000:0x6000] = sysdata
-    assert new[0x18800:0x18800 + 2048] == flash[0x18800:0x18800 + 2048], "README sector must not change"
-    assert OTA2 + len(ota2) <= 0x18000
+    if new[0x18800:0x18800 + 2048] != flash[0x18800:0x18800 + 2048] or OTA2 + len(ota2) > 0x18000:
+        raise SystemExit("the image is too large: the README sector would change")
     for label, img in (("now", flash), ("after writes", bytes(new))):
         slot, entry, load, ram = boot_check(img)
         print("%-13s boots %s, entry %#x, RAM image %#x..%#x" % (label, slot, entry, load, load + len(ram)))
-    _, entry, load, ram = boot_check(bytes(new))
-    assert ram[(entry & ~1) - load:(entry & ~1) - load + len(stub)] == stub, "entry does not point at the stub"
+    slot, entry, load, ram = boot_check(bytes(new))
+    if slot != "OTA2" or ram[(entry & ~1) - load:(entry & ~1) - load + len(stub)] != stub:
+        raise SystemExit("after the writes the boot loader would not start the stub")
+    os.makedirs(outdir, exist_ok=True)
+    for name, data in (("ota2_0x11000.bin", ota2), ("sysdata_0x5000.bin", sysdata)):
+        tmp = os.path.join(outdir, name + ".tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(outdir, name))
     # after the stub ran once: SELE = 0xFFFFFFFC -> OTA1 again
     after = bytearray(new)
     s2 = sele & (sele - 1)

@@ -4,6 +4,10 @@
 # Each attempt resumes (rtl_flash.py skips sectors that are already equal). Before an attempt: attach the dongle
 # if it is missing, and put the SysTick vector back if an interrupted run left the flash stub hooked in.
 # The system data (OTA2 select) is written only after the image write succeeded; then the select word is checked.
+# Before the first write, ota2/check_write.py examines the files and the dongle and stops the write if:
+# the files do not agree (OTA2 address, select word), the boot loader would not start the image, the system data
+# on the dongle has other bytes than the file after the first 8, or an OTA2 image is selected on the dongle now.
+# EXPECTED_SELE can be written with or without 0x; it is compared as a number.
 # No "set -e": every step is checked explicitly.
 START=$PWD
 abspath() { case "$1" in /*) echo "$1" ;; *) echo "$START/$1" ;; esac; }     # file names are relative to the caller's directory
@@ -33,6 +37,10 @@ with Dongle() as d:
 PYEOF
 }
 
+attach || { echo "dongle not attached: nothing written"; exit 1; }
+repair || exit 1
+python3 -I ota2/check_write.py image "$IMG" "$OFF" "$SYS" "$SELE" || { echo "CHECK FAILED: nothing written"; exit 1; }
+
 ok=0
 for attempt in 1 2 3 4 5 6; do
     echo "=== attempt $attempt $(date +%T)"
@@ -47,6 +55,4 @@ echo "=== image complete, now selecting OTA2"
 attach || { echo "dongle not attached: OTA2 not selected"; exit 1; }
 repair || exit 1
 python3 -u rtl_flash.py write 0x5000 "$SYS" --allow-sysdata || { echo "SYSDATA WRITE FAILED"; exit 1; }
-got=$(python3 rtl_mem.py r32 0x08005004 1 | awk '{print $2}')
-echo "select word now $got (expected $SELE)"
-[ "$got" = "$SELE" ] && echo ALL-OK || { echo "SELECT WORD NOT AS EXPECTED"; exit 1; }
+python3 -I ota2/check_write.py sele "$SELE" && echo ALL-OK || { echo "SELECT WORD NOT AS EXPECTED"; exit 1; }

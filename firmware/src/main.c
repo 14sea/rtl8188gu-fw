@@ -165,8 +165,14 @@ extern void usb_nic_record(int end);
 #define usb_record(end)
 #endif
 
-static void flash_word(u32 offset, u32 w)
+/*
+ * The only function that writes the result sector. noinline: firmware/audit.sh accepts the flash write call only
+ * in a short list of functions, and this check of the offset then applies to all the writes of the sector.
+ */
+static __attribute__((noinline)) void flash_word(u32 offset, u32 w)
 {
+	if (offset >= 0x1000 || (offset & 3))
+		return;
 	FLASH_TxData12BXIP(RES_SECTOR + offset, 4, (u8 *)&w);
 }
 

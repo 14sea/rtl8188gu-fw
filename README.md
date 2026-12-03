@@ -44,8 +44,16 @@ One source tree builds different firmware. You select the mode in `firmware/src/
   area of the vendor's driver CD (0x11000 and up).
 - **Use the one-shot stub for each new firmware.** Use the resident stub only for firmware that passed its
   test as a one-shot image.
-- **Run `firmware/audit.sh` after each build.** `firmware/build.sh` does this. It stops if the firmware can
-  write to flash where it must not, or can write to the eFUSE.
+- **Run `firmware/audit.sh` after each build.** `firmware/build.sh` does this. It examines the disassembly and
+  stops if the firmware can write to flash where it must not, or can write to the eFUSE. Only five functions
+  can write to the flash, and only one erase call is permitted (one sector, constant address 0x7000). The
+  checks are listed at the start of `firmware/audit.py`.
+- **`flash_ota2.sh` does checks before it writes.** It stops with "nothing written" if the image and the system
+  data file do not agree, if the boot loader would not start the image, if the system data on the dongle
+  has other bytes than the file (after the first 8), or if an OTA2 image is selected on the dongle now. The
+  checks are in `host/ota2/check_write.py`. `write_ranges.sh` does not write the system data.
+- **Connect only one dongle.** The host tools stop if they find more than one 0bda:b711 device. To select
+  one, set `RTL_USB_DEV` to its sysfs name (for example `RTL_USB_DEV=1-1`).
 - The access point of the game firmware has no password. Each person near the dongle can connect to it.
 
 ## Hardware facts
@@ -96,6 +104,27 @@ docs/TODO.md          work that is not done, and a record of what is done
 - Arm GNU Toolchain 13.3.rel1 (`arm-none-eabi`).
 - The Realtek SDK, revision 63d5484 of `Ameba-AIoT/ameba-rtos-1` (see `firmware/setup_sdk.sh`).
 
+Environment variables:
+
+| Variable | Used by | Value |
+|---|---|---|
+| `AMEBA_SDK` | `setup_sdk.sh`, `build.sh` | Directory of the SDK. Default: `~/ameba-rtos-1` |
+| `ARM_GCC_TOOLCHAIN` | `build.sh`, `audit.sh` | Directory of `arm-none-eabi-gcc`, with `/` at the end. Default: from `PATH` |
+| `ARM_GNU_PREFIX` | `mk_sdk_ota2.py` | Prefix of `objcopy` and `nm`, for example `/opt/arm/bin/arm-none-eabi-`. Default: `arm-none-eabi-` |
+| `RTL_USB_DEV` | host tools | sysfs name of the dongle, when more than one is connected |
+
+`firmware/sdk.patch` changes 7 files of the SDK:
+
+| File | Change |
+|---|---|
+| `lwip_v1.4.1/port/realtek/freertos/ethernetif.c` | A hook for each received WiFi frame (the network bridge) |
+| `polarssl-1.3.8/include/polarssl/config.h` | No RSA configuration; TLS record buffer 5120 bytes (the default does not fit in the heap) |
+| `freertos_v8.1.2/.../ARM_CM4F/port.c` | A stack overflow is recorded, then the firmware restarts |
+| `freertos_v8.1.2/.../MemMang/heap_5.c` | The heap start: the boot loader of the dongle has one more entry in its export table |
+| `8711b/cmsis/device/app_start.c` | Progress markers in the result sector |
+| `8711b/fwlib/include/rtl8710b.h` | System data at 0x5000, not 0x9000 |
+| `8711b/fwlib/ram_lib/startup.c` | Progress markers; no eFUSE write (the SDK can burn a random MAC address) |
+
 Most of the work was done in WSL2 with usbipd-win. The procedure below was also done from a new clone on a
 computer with Ubuntu 26.04 and no WSL. `flash_ota2.sh` and `write_ranges.sh` call `usbipd.exe` only when the
 dongle is not there, so they operate on such a computer too (`write_ranges.sh` was not run there).
@@ -117,16 +146,19 @@ dongle is not there, so they operate on such a computer too (`write_ranges.sh` w
 3. Read the select word of the dongle. Then make the image.
    ```
    python3 host/rtl_mem.py r32 0x08005004 1
-   python3 host/ota2/mk_sdk_ota2.py APPLICATION.axf backup/flash.bin out --sele <select word>
+   python3 host/ota2/mk_sdk_ota2.py $AMEBA_SDK/project/rtl8188gu_fw/GCC-RELEASE/application/Debug/bin/application.axf \
+       backup/flash.bin out --sele <select word>
    ```
-   The tool prints the select word that the dongle must have after the write.
+   The tool prints the select word that the dongle must have after the write. It stops, and writes no file,
+   if the select word that you give does not select the vendor firmware, or if one bit less does not select
+   OTA2.
 4. Erase the result sector, then write the image and select it.
    ```
    python3 host/rtl_flash.py write 0x6000 ff4k.bin --allow-scratch
    bash host/ota2/flash_ota2.sh out/ota2_0x100000.bin 0x100000 out/sysdata_0x5000.bin <new select word> <busid>
    ```
    `ff4k.bin` is a file of 4096 bytes with the value 0xFF. The script writes the system data only after the
-   image is written and read back.
+   image is written and read back. You can write the new select word with or without `0x`.
 5. Start the image: `python3 host/rtl_reset.py`, or remove the dongle and connect it again.
 6. After the test, remove the dongle and connect it again. The vendor firmware starts.
 
@@ -142,6 +174,12 @@ firmware is selected before the new stub runs.
 - `/` the page. `/s` the high scores. `/d` a diagnosis page. `/x?k=KEY` selects the vendor firmware for the
   next power-on. `setup_sdk.sh` makes a random KEY for your copy (`inc/portal_key.h` in the SDK project).
   `host/ota2/ap_vendor.sh` does this request from a second WiFi adapter.
+- A new high score goes into the list in RAM at once. The firmware writes the lists to the flash at most once
+  each 30 seconds. Thus a score from the last 30 seconds before a power-off can be lost. After each start, the
+  firmware erases the score sector not more than 16 times. When this limit is used, the scores stay in RAM
+  until the next start. Thus a client that sends many scores cannot wear out the flash.
+- The web server has one task. It closes a connection that does not send its request in 5 seconds, or that
+  does not take the answer in 15 seconds. Thus one slow client cannot stop the server for the others.
 
 ## How the resident start works
 
@@ -166,7 +204,8 @@ firmware is resident, but for the one bit that goes back to the vendor firmware.
 | `python host/ota2/stub_resident.py test` | The stub in an emulator: more than 2000 states of the counters, also random data |
 | `gcc -DHOST_TEST -DSTORE='"../../firmware/src/score_store.c"' host/ota2/score_test.c` | The high score log: restarts, a full sector, power cuts, random data |
 | `sudo bash host/ota2/ap_test.sh` | The access point, from a second WiFi adapter: scan, DHCP, DNS, redirect, page, scores |
-| `sh firmware/audit.sh APPLICATION.asm` | The build: flash writes, erase arguments, eFUSE |
+| `sh firmware/audit.sh .../application.asm` | The build: callers of the flash write and erase functions, their arguments, function addresses in data, eFUSE |
+| `python3 host/ota2/check_write.py --flash FILE ...` | The checks of `flash_ota2.sh`, on a flash image file instead of the dongle |
 
 ## What was tested, and what was not
 
@@ -176,6 +215,18 @@ full procedure from a new clone on a second computer (Ubuntu 26.04, no WSL), whe
 SHA-256 as the image from the first computer.
 
 Not tested: a second dongle; the network bridge and the CD-ROM as resident images.
+
+**Changes of 2026-12-03 that are not tested on the dongle.** The dongle has the vendor firmware again since
+2026-11-29. These changes passed the host tests and the audit, but did not run on the dongle:
+
+- The high scores: write each 30 seconds, and the limit of 16 erases (`score_store.c`, `ap_portal.c`).
+- The time limits of the web server (`ap_portal.c`).
+- One flash write function for the result sector (`flash_word` in `main.c`); one erase function in
+  `wifi_cfg.c`.
+- The checks of `check_write.py` in `flash_ota2.sh` and `write_ranges.sh` on a real dongle (tested only with
+  flash image files), and the device selection of `rtl_mem.py`.
+
+With the old source, `mk_sdk_ota2.py --resident` still makes the same image as before, byte for byte.
 
 ## Other dongle: AIC8800DC (experimental)
 

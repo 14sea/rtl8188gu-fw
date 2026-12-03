@@ -72,7 +72,8 @@ int wifi_cfg_ssid(u8 *ssid)
 	return c->ssid_len;
 }
 
-static void erase_sector(void)
+/* noinline: one erase call in the build (firmware/audit.sh examines its arguments) */
+static __attribute__((noinline)) void erase_sector(void)
 {
 	FLASH_EraseXIP(EraseSector, CFG_SECTOR);
 }

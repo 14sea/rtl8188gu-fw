@@ -5,11 +5,17 @@
  * Score sector: flash SCORE_SECTOR (0x7000, 4 KB, not used by the boot loader and the vendor firmware; the
  * network bridge firmware kept its WiFi configuration there). It is a log of SCORE_SLOTS records of 16 bytes:
  *   +0 tag 0x5C  +1 game (0 or 1)  +2 name (6 bytes, filled with 0)  +8 score  +12 check word of the bytes 0..11
- * A score that gets into a list (the best SCORE_TOP of each game) is added as one record in the first free
- * slot: program operations only. At the start the lists are made again from all the good records. A record
- * with a wrong check word (a write that the power cut stopped) is not used and its slot stays as it is.
+ * A score that gets into a list (the best SCORE_TOP of each game) goes into the list in RAM at once. score_flush()
+ * writes the entries that are not in the flash yet, each as one record in the first free slot: program
+ * operations only. ap_portal.c calls score_flush() at most once each 30 s, so a client cannot make the
+ * dongle write the flash for each request; a score of the last 30 s before a power cut is lost.
+ * At the start the lists are made again from all the good records. A record with a wrong check word (a write
+ * that the power cut stopped) is not used and its slot stays as it is.
  * When no slot is free: erase the sector and write the lists again as records (SCORE_GAMES * SCORE_TOP at most).
  * If the power goes off in that moment the scores can be lost; nothing else is in this sector.
+ * At most SCORE_ERASES erases after each start: then the lists stay in RAM only, until the next start. With
+ * 256 slots and at most 10 records in each flush, an erase comes at most each 13 minutes (about 100 000
+ * erases make the sector useless).
  *
  * This is the only code of the access point firmware that erases flash: one call, FLASH_EraseXIP(EraseSector,
  * SCORE_SECTOR), with constant arguments. Check them in the disassembly after each build (EraseSector is 2; a
@@ -40,6 +46,7 @@ extern void FLASH_EraseXIP(u32 type, u32 addr);
 #define SCORE_GAMES  2
 #define SCORE_TOP    5
 #define SCORE_TAG    0x5C
+#define SCORE_ERASES 16         /* erases after each start, at most */
 
 struct score_rec {              /* 16 bytes */
 	u8 tag;
@@ -51,11 +58,13 @@ struct score_rec {              /* 16 bytes */
 
 struct score {
 	char name[7];
+	u8 stored;              /* 1: this entry is in the flash */
 	u32 value;
 };
 
 static struct score top[SCORE_GAMES][SCORE_TOP];
 static int next_slot = SCORE_SLOTS;     /* the first slot after the last one that is not blank; SCORE_SLOTS: full */
+static int erases_left;
 
 static u32 rec_check(const struct score_rec *r)
 {
@@ -95,7 +104,8 @@ static int top_insert(int game, const char *name, u32 value)
 	return 1;
 }
 
-static void slot_write(int slot, const struct score_rec *r)
+/* noinline: firmware/audit.sh accepts the flash write call only in a short list of functions */
+static __attribute__((noinline)) void slot_write(int slot, const struct score_rec *r)
 {
 	int i;
 
@@ -105,8 +115,8 @@ static void slot_write(int slot, const struct score_rec *r)
 		FLASH_TxData12BXIP(SCORE_SECTOR + 16 * slot + 4 * i, 4, (u8 *)r + 4 * i);
 }
 
-/* no free slot: start the sector again with only the records of the lists */
-static void compact(void)
+/* no free slot: start the sector again with only the records of the lists (noinline: one erase call) */
+static __attribute__((noinline)) void compact(void)
 {
 	struct score_rec r;
 	int g, i;
@@ -117,6 +127,7 @@ static void compact(void)
 		for (i = 0; i < SCORE_TOP && top[g][i].name[0]; i++) {
 			rec_make(&r, g, &top[g][i]);
 			slot_write(next_slot++, &r);
+			top[g][i].stored = 1;
 		}
 }
 
@@ -147,27 +158,42 @@ void score_load(void)
 			continue;
 		top_insert(r.game, name, r.value);
 	}
+	for (i = 0; i < SCORE_GAMES; i++)
+		for (j = 0; j < SCORE_TOP; j++)
+			top[i][j].stored = 1;
 	next_slot = last + 1;
+	erases_left = SCORE_ERASES;
 }
 
-/* a new score (the name has 1 to 6 letters or digits); return 1 if it got into its list */
+/* a new score (the name has 1 to 6 letters or digits), in RAM only; return 1 if it got into its list */
 int score_add(int game, const char *name, u32 value)
 {
-	struct score_rec r;
-	struct score s;
-
-	if (game < 0 || game >= SCORE_GAMES || !name[0] || !top_insert(game, name, value))
+	if (game < 0 || game >= SCORE_GAMES || !name[0])
 		return 0;
-	if (next_slot >= SCORE_SLOTS) {
-		compact();              /* the new score is in the lists already */
-		return 1;
-	}
-	memset(&s, 0, sizeof(s));
-	strncpy(s.name, name, sizeof(s.name) - 1);
-	s.value = value;
-	rec_make(&r, game, &s);
-	slot_write(next_slot++, &r);
-	return 1;
+	return top_insert(game, name, value);
+}
+
+/* write the entries of the lists that are not in the flash yet */
+void score_flush(void)
+{
+	struct score_rec r;
+	int g, i;
+
+	for (g = 0; g < SCORE_GAMES; g++)
+		for (i = 0; i < SCORE_TOP && top[g][i].name[0]; i++) {
+			if (top[g][i].stored)
+				continue;
+			if (next_slot >= SCORE_SLOTS) {
+				if (erases_left <= 0)
+					return;         /* RAM only until the next start */
+				erases_left--;
+				compact();              /* writes all the entries */
+				return;
+			}
+			rec_make(&r, g, &top[g][i]);
+			slot_write(next_slot++, &r);
+			top[g][i].stored = 1;
+		}
 }
 
 /* the lists as JSON: [[["NAME",score],...],[...]] */

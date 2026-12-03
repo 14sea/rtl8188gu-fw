@@ -3,6 +3,7 @@
  *   gcc -O2 -Wall -DHOST_TEST -I. -o score_test score_test.c && ./score_test
  * (give the path of score_store.c with -DSTORE='"path"')
  * The flash is an array: a program operation can only clear bits, an erase sets one sector to 0xFF.
+ * score_add() changes the lists in RAM only; score_flush() writes them (the firmware calls it each 30 s).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -67,9 +68,10 @@ int main(void)
 		struct ev *e = &log_[nlog]; e->g = rand() % 2; rnd_name(e->n);
 		e->v = (k % 3 == 0) ? (u32)k * 5 + rand() % 7 : rand() % 1000;      /* many of them are new best scores */
 		score_add(e->g, e->n, e->v); nlog++;
-		if (rand() % 50 == 0) score_load();                              /* power off and on */
+		if (rand() % 3 == 0) score_flush();
+		if (rand() % 50 == 0) { score_flush(); score_load(); }          /* power off and on, after a flush */
 		if (k % 500 == 0 || k == 19999) { score_json(a, sizeof a); ref_json(b, nlog); if (strcmp(a, b)) return fail("lists after adds", a, b);
-			score_load(); score_json(a, sizeof a); if (strcmp(a, b)) return fail("lists after a restart", a, b); }
+			score_flush(); score_load(); score_json(a, sizeof a); if (strcmp(a, b)) return fail("lists after a restart", a, b); }
 	}
 	printf("1. 20000 scores with restarts: lists equal to the reference; %ld word writes, %ld erases (compactions)\n", writes, erases);
 	/* 2. the power goes off in the middle of a write or of a compaction: after the restart the lists must be
@@ -82,6 +84,7 @@ int main(void)
 			struct ev *e = &log_[nlog]; e->g = rand() % 2; rnd_name(e->n); e->v = (u32)k * 3 + rand() % 5;
 			if (k == cut_at) cut_after = rand() % 60;       /* some word writes later the power goes off */
 			score_add(e->g, e->n, e->v); nlog++;
+			score_flush();                                  /* the worst case: a flush after each score */
 			if (power_off) break;
 		}
 		if (power_off) cuts++;
@@ -94,7 +97,7 @@ int main(void)
 		}
 		ref_json(b, given); if (strcmp(a, b)) lost++;
 		/* new scores after the cut */
-		score_add(0, "NEW", 4000000); score_load(); score_json(a, sizeof a);
+		score_add(0, "NEW", 4000000); score_flush(); score_load(); score_json(a, sizeof a);
 		if (!strstr(a, "[\"NEW\",4000000]")) return fail("a score after a power cut is not kept", a, "");
 	}
 	printf("2. 3000 lives with a power cut (%ld cuts took effect): no invented entry, new scores are kept; lists not complete after the cut in %ld cases\n", cuts, lost);
@@ -104,10 +107,28 @@ int main(void)
 		if (t % 4 == 0) memset(host_flash + 0x7000, 0, rand() % 0x1000);
 		score_load(); score_json(a, sizeof a);
 		for (char *p = a; *p; p++) if (!strchr("[],\"0123456789", *p) && !((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z'))) return fail("bad character in the JSON from garbage", a, "");
-		score_add(1, "OK", 4000000 + t); score_load(); score_json(a, sizeof a);
+		score_add(1, "OK", 4000000 + t); score_flush(); score_load(); score_json(a, sizeof a);
 		char w[40]; sprintf(w, "[\"OK\",%d]", 4000000 + t); if (!strstr(a, w)) return fail("a score after garbage is not kept", a, w);
 	}
 	printf("3. 3000 sectors of garbage: no bad text, new scores are kept\n");
+	/* 4. scores that are not flushed do not go to the flash; a flood of scores gets at most SCORE_ERASES erases
+	 *    after each start, then the lists stay in RAM only */
+	memset(host_flash, 0xff, sizeof host_flash); score_load();
+	long w0 = writes, e0 = erases;
+	for (int k = 0; k < 50; k++) score_add(k % 2, "RAM", 1000 + k);
+	if (writes != w0) { printf("FAIL: score_add wrote to the flash\n"); return 1; }
+	score_load(); score_json(a, sizeof a);
+	if (strcmp(a, "[[],[]]")) return fail("scores that were not flushed are in the flash", a, "[[],[]]");
+	for (int k = 0; k < 100000; k++) { score_add(k % 2, "FLOOD", 2000 + k); score_flush(); }
+	if (erases - e0 != SCORE_ERASES) { printf("FAIL: %ld erases in one start, expected %d\n", erases - e0, SCORE_ERASES); return 1; }
+	score_json(a, sizeof a);
+	if (!strstr(a, "[\"FLOOD\",101999]")) return fail("the RAM list after the erase limit", a, "FLOOD 101999 first");
+	w0 = writes; score_add(0, "LATE", 900000); score_flush();
+	if (writes != w0) { printf("FAIL: a write after the erase limit\n"); return 1; }
+	score_load();                                       /* next start: the limit starts again */
+	score_add(0, "NEXT", 900001); score_flush(); score_load(); score_json(a, sizeof a);
+	if (!strstr(a, "[\"NEXT\",900001]")) return fail("a score after the next start is not kept", a, "NEXT 900001");
+	printf("4. no flash write before a flush; a flood of 100000 scores: %d erases, then RAM only; the next start writes again\n", SCORE_ERASES);
 	printf("writes or erases outside the score sector, or with wrong arguments: %ld\n", bad);
 	return bad != 0;
 }

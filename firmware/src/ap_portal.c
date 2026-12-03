@@ -9,14 +9,16 @@
  *   HTTP, port 80  Host is not 192.168.4.1 (the connection checks of phones and computers) -> 302 to
  *                  http://192.168.4.1/ : the system then shows the page by itself ("sign in to the network")
  *                  GET /            the game page
- *                  GET /s           the high scores as JSON (score_store.c keeps them in the flash)
+ *                  GET /s           the high scores as JSON (score_store.c keeps them; this task writes
+ *                                   new ones to the flash at most once each FLUSH_MS)
  *                  GET /s?g=G&n=NAME&v=SCORE   add a score (G 0 or 1, NAME 1-6 letters or digits), then the same
  *                  GET /x?k=KEY     select the vendor firmware for the next power-on (KEY: inc/portal_key.h);
  *                                   the way to get the dongle back as a WiFi adapter with no plug-in gesture
  *                  GET /d           diagnosis as text: start counters, free memory, and the start log of main.c
  *                                   (stages: 0 main, 1 network stack, 2 wifi on, 3 access point, 4 servers,
  *                                   5 good start reported, 6 first DNS query, 7 first HTTP request)
- * One connection at a time, each closed after the answer.
+ * One connection at a time, each closed after the answer. Time limits for each connection: REQ_MS to receive the
+ * request, ANSWER_MS to send the answer (non-blocking sends: a client that does not read cannot stop the server).
  * Progress markers (diag_mark, result sector): MK_AP_* below. 10 s after the servers are up the program reports
  * a "good start" to the resident stub (arm_mark_good(), main.c).
  * This file does not write to the flash itself (score_store.c and main.c do).
@@ -55,11 +57,17 @@ extern void boot_log_stage(u32 k);
 extern void sele_select_vendor(void);
 extern void score_load(void);
 extern int score_add(int game, const char *name, u32 value);
+extern void score_flush(void);
 extern int score_json(char *p, int max);
 extern const unsigned char game_page[];
 extern const unsigned int game_page_len;
 
+#define REQ_MS      5000        /* time to receive a request */
+#define ANSWER_MS   15000       /* time to send an answer */
+#define FLUSH_MS    30000       /* new high scores go to the flash at most this often */
+
 static u32 seen;                /* bit k: marker k - MK_AP_DNS was written */
+static u32 answer_end;          /* tick count at which the answer of this connection must be sent */
 static char req[1024];
 static char out[700];
 
@@ -124,16 +132,33 @@ static void dns_task(void *param)
 
 /* ---------------------------------------------------------------- HTTP */
 
+/* ticks to the time t (0 if it is past); the tick is 1 ms */
+static int ms_to(u32 t)
+{
+	int d = (int)(t - xTaskGetTickCount());
+
+	return d > 0 ? d : 0;
+}
+
+/* send all, but stop at answer_end: non-blocking sends, and a wait when the send buffer is full */
 static int send_all(int s, const char *p, int len)
 {
-	int n;
+	int n, e;
+	socklen_t el;
 
 	while (len > 0) {
-		n = lwip_send(s, p, len > 1460 ? 1460 : len, 0);
-		if (n <= 0)
-			return -1;
-		p += n;
-		len -= n;
+		n = lwip_send(s, p, len > 1460 ? 1460 : len, MSG_DONTWAIT);
+		if (n > 0) {
+			p += n;
+			len -= n;
+			continue;
+		}
+		e = 0;
+		el = sizeof(e);
+		lwip_getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el);
+		if ((n < 0 && e != EWOULDBLOCK && e != EAGAIN) || ms_to(answer_end) == 0)
+			return -1;      /* an error of the connection, or the time is over */
+		vTaskDelay(20);
 	}
 	return 0;
 }
@@ -193,10 +218,15 @@ static void serve(int s)
 {
 	static char body[400];
 	char *path, *host, *e;
-	int n = 0, r, ms = 3000;
+	int n = 0, r, ms;
+	u32 req_end = xTaskGetTickCount() + REQ_MS;
 
-	lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &ms, sizeof(ms));
+	answer_end = req_end + ANSWER_MS;
 	while (n < (int)sizeof(req) - 1) {
+		ms = ms_to(req_end);    /* the time for the full request, not for each part */
+		if (ms == 0)
+			break;
+		lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &ms, sizeof(ms));
 		r = lwip_recv(s, req + n, sizeof(req) - 1 - n, 0);
 		if (r <= 0)
 			break;
@@ -208,6 +238,7 @@ static void serve(int s)
 	req[n] = 0;
 	if (n < 5 || (strncmp(req, "GET ", 4) && strncmp(req, "HEAD ", 5) && strncmp(req, "POST ", 5)))
 		return;
+	answer_end = xTaskGetTickCount() + ANSWER_MS;
 	if (!(seen & 2))
 		boot_log_stage(7);
 	once(MK_AP_HTTP, 1);
@@ -282,7 +313,8 @@ static void serve(int s)
 static void http_task(void *param)
 {
 	struct sockaddr_in sa;
-	int ls, s, on = 1;
+	int ls, s, on = 1, wait = 1000;
+	u32 last_flush;
 	(void)param;
 
 	ls = lwip_socket(AF_INET, SOCK_STREAM, 0);
@@ -295,14 +327,22 @@ static void http_task(void *param)
 		diag_mark(MK_AP_HTTP, 0xFFFFFF);
 		vTaskDelete(NULL);
 	}
+	/* accept() returns each second also with no client: then this task writes new high scores (the scores
+	 * are changed only in this task, so there is no lock) */
+	lwip_setsockopt(ls, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+	last_flush = xTaskGetTickCount();
 	for (;;) {
 		s = lwip_accept(ls, NULL, NULL);
-		if (s < 0) {
-			vTaskDelay(50);
-			continue;
+		if (s >= 0) {
+			serve(s);
+			lwip_close(s);
+		} else {
+			vTaskDelay(10);         /* if accept() fails at once (no free socket), not a busy loop */
 		}
-		serve(s);
-		lwip_close(s);
+		if ((u32)(xTaskGetTickCount() - last_flush) >= FLUSH_MS) {
+			score_flush();
+			last_flush = xTaskGetTickCount();
+		}
 	}
 }
 

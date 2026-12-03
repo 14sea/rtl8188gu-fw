@@ -13,6 +13,8 @@ The command line only reads. bus_write32() (the 0x84000000 write sequence) is fo
 Example: SPI flash is memory-mapped (XIP) at 0x08000000 on Ameba-Z: rtl_mem.py r32 0x08000000 16
 While it runs, the kernel driver is detached from the interface (WiFi drops); it is given back at the end.
 Needs read/write access to /dev/bus/usb/BBB/DDD (root, or the udev rule from install.sh). Linux x86-64 only.
+With more than one 0bda:b711 device the tools stop: then set RTL_USB_DEV to the sysfs name of the dongle
+(for example RTL_USB_DEV=1-1; the names are in the message). A write must not go to the wrong dongle.
 """
 import ctypes as C
 import fcntl
@@ -49,14 +51,24 @@ def ioctl(fd, req, buf):
 
 class Dongle:
     def __enter__(self):
+        found = []
         for d in sorted(glob.glob("/sys/bus/usb/devices/*")):
             try:
                 if (open(d + "/idVendor").read().strip(), open(d + "/idProduct").read().strip()) == ("0bda", "b711"):
-                    break
+                    found.append(d)
             except OSError:
                 pass
-        else:
+        want = os.environ.get("RTL_USB_DEV")
+        if want:
+            found = [d for d in found if os.path.basename(d) == want]
+            if not found:
+                sys.exit("no 0bda:b711 at RTL_USB_DEV=%s" % want)
+        if not found:
             sys.exit("no 0bda:b711 (RTL8188GU in WiFi mode) found")
+        if len(found) > 1:
+            sys.exit("%d devices 0bda:b711 (%s): set RTL_USB_DEV to the one to use"
+                     % (len(found), " ".join(os.path.basename(d) for d in found)))
+        d = found[0]
         node = "/dev/bus/usb/%03d/%03d" % (int(open(d + "/busnum").read()), int(open(d + "/devnum").read()))
         for attempt in range(50):        # a new device node gets its udev permissions a little later
             try:

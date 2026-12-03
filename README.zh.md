@@ -39,8 +39,14 @@ RTL8188GU 是一種廉價的「免驅」無線網卡。裡面的芯片是 RTL871
 - **不要改 0x10000 處的那個字**（光盤映像的長度）。原廠固件依賴它。
 - **保留原廠固件。** 它是寫 flash 的唯一通路。本項目的映像全部放在原廠驅動光盤所在的區域（0x11000 之後）。
 - **每個新固件都先用一次性啟動樁。** 只有以一次性方式通過測試的固件，才改用常駐啟動樁。
-- **每次構建後運行 `firmware/audit.sh`。** `firmware/build.sh` 會自動運行它。如果固件能寫到不該寫的 flash 地址，
-  或者能寫 eFUSE，它會報錯停止。
+- **每次構建後運行 `firmware/audit.sh`。** `firmware/build.sh` 會自動運行它。它檢查反彙編，如果固件能寫到不該寫的
+  flash 地址，或者能寫 eFUSE，就報錯停止。只有五個函數允許寫 flash，只允許一處擦除調用（一個扇區，地址固定為
+  0x7000）。檢查項目列在 `firmware/audit.py` 開頭。
+- **`flash_ota2.sh` 寫入之前先做檢查。** 以下情況會停下並報「nothing written」：映像和系統數據文件對不上；
+  引導程序不會啟動這個映像；網卡上的系統數據除了前 8 個字節以外和文件不同；網卡上當前已經選中了一個 OTA2 映像。
+  檢查在 `host/ota2/check_write.py` 裡。`write_ranges.sh` 不寫系統數據。
+- **一次只接一塊網卡。** 找到多於一個 0bda:b711 設備時，主機工具會停止。要指定其中一塊，把 `RTL_USB_DEV`
+  設成它的 sysfs 名字（例如 `RTL_USB_DEV=1-1`）。
 - 遊戲固件的熱點沒有密碼，網卡附近的任何人都能連上。
 
 ## 硬件事實
@@ -88,6 +94,27 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 - Arm GNU Toolchain 13.3.rel1（`arm-none-eabi`）。
 - Realtek SDK：`Ameba-AIoT/ameba-rtos-1` 的 63d5484 版本（見 `firmware/setup_sdk.sh`）。
 
+環境變量：
+
+| 變量 | 誰用 | 值 |
+|---|---|---|
+| `AMEBA_SDK` | `setup_sdk.sh`、`build.sh` | SDK 目錄。默認 `~/ameba-rtos-1` |
+| `ARM_GCC_TOOLCHAIN` | `build.sh`、`audit.sh` | `arm-none-eabi-gcc` 所在目錄，末尾帶 `/`。默認從 `PATH` 找 |
+| `ARM_GNU_PREFIX` | `mk_sdk_ota2.py` | `objcopy` 和 `nm` 的前綴，例如 `/opt/arm/bin/arm-none-eabi-`。默認 `arm-none-eabi-` |
+| `RTL_USB_DEV` | 主機工具 | 接了多塊網卡時，要用的那塊的 sysfs 名字 |
+
+`firmware/sdk.patch` 修改 SDK 中的 7 個文件：
+
+| 文件 | 修改 |
+|---|---|
+| `lwip_v1.4.1/port/realtek/freertos/ethernetif.c` | 每個收到的 WiFi 幀先經過一個鉤子（網絡橋接用） |
+| `polarssl-1.3.8/include/polarssl/config.h` | 不用 RSA 配置；TLS 記錄緩衝 5120 字節（默認值放不進堆） |
+| `freertos_v8.1.2/.../ARM_CM4F/port.c` | 棧溢出時先記錄，再重啟 |
+| `freertos_v8.1.2/.../MemMang/heap_5.c` | 堆的起始地址：網卡的引導程序在導出表裡多一項 |
+| `8711b/cmsis/device/app_start.c` | 在結果扇區裡寫進度標記 |
+| `8711b/fwlib/include/rtl8710b.h` | 系統數據在 0x5000，不是 0x9000 |
+| `8711b/fwlib/ram_lib/startup.c` | 進度標記；不寫 eFUSE（SDK 可能燒進一個隨機 MAC 地址） |
+
 大部分工作是在 WSL2 加 usbipd-win 的環境裡做的。下面的操作步驟也在一台不帶 WSL 的 Ubuntu 26.04 電腦上，
 從全新克隆的倉庫完整做過一遍。`flash_ota2.sh` 和 `write_ranges.sh` 只在找不到網卡時才調用 `usbipd.exe`，
 所以在這種電腦上同樣可用（`write_ranges.sh` 沒有在那台電腦上跑過）。`run_test.sh` 只適用於 WSL：
@@ -109,15 +136,18 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 3. 讀出網卡當前的選擇字，然後生成映像。
    ```
    python3 host/rtl_mem.py r32 0x08005004 1
-   python3 host/ota2/mk_sdk_ota2.py APPLICATION.axf backup/flash.bin out --sele <選擇字>
+   python3 host/ota2/mk_sdk_ota2.py $AMEBA_SDK/project/rtl8188gu_fw/GCC-RELEASE/application/Debug/bin/application.axf \
+       backup/flash.bin out --sele <選擇字>
    ```
-   工具會打印寫入之後網卡應有的選擇字。
+   工具會打印寫入之後網卡應有的選擇字。如果給的選擇字不是選原廠固件的，或者清掉一位之後選不中 OTA2，
+   工具會停止，並且不寫出任何文件。
 4. 擦除結果扇區，然後寫入映像並選中它。
    ```
    python3 host/rtl_flash.py write 0x6000 ff4k.bin --allow-scratch
    bash host/ota2/flash_ota2.sh out/ota2_0x100000.bin 0x100000 out/sysdata_0x5000.bin <新選擇字> <busid>
    ```
    `ff4k.bin` 是一個 4096 字節、內容全為 0xFF 的文件。腳本只在映像寫完並讀回核對之後才寫系統數據。
+   新選擇字帶不帶 `0x` 都可以。
 5. 啟動映像：`python3 host/rtl_reset.py`，或者把網卡拔下再插上。
 6. 測試結束後，把網卡拔下再插上，原廠固件就會啟動。
 
@@ -131,6 +161,11 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 - `/` 遊戲頁面；`/s` 排行榜；`/d` 診斷頁面；`/x?k=KEY` 讓下一次上電啟動原廠固件。
   `setup_sdk.sh` 會為你的副本生成一個隨機的 KEY（SDK 工程裡的 `inc/portal_key.h`）。
   `host/ota2/ap_vendor.sh` 可以用第二塊無線網卡發出這個請求。
+- 新的高分立即進入內存裡的排行榜；固件最多每 30 秒把排行榜寫進 flash 一次。所以斷電前最後 30 秒內的分數
+  可能丟失。每次啟動後，固件擦除排行榜扇區不超過 16 次；用完之後，分數只留在內存裡，直到下次啟動。
+  這樣，一個不停發送分數的客戶端不能把 flash 寫壞。
+- 網頁服務器只有一個任務。一個連接如果 5 秒內沒發完請求，或者 15 秒內沒收完回答，就會被關閉。
+  所以一個很慢的客戶端不能讓服務器對其他人停止響應。
 
 ## 常駐啟動是怎麼工作的
 
@@ -152,7 +187,8 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 | `python host/ota2/stub_resident.py test` | 在模擬器裡測啟動樁：兩千多種計數器狀態，包括隨機數據 |
 | `gcc -DHOST_TEST -DSTORE='"../../firmware/src/score_store.c"' host/ota2/score_test.c` | 排行榜日誌：重啟、扇區寫滿、寫入中途斷電、隨機數據 |
 | `sudo bash host/ota2/ap_test.sh` | 用第二塊無線網卡測熱點：掃描、DHCP、DNS、重定向、頁面、分數 |
-| `sh firmware/audit.sh APPLICATION.asm` | 構建結果：flash 寫入、擦除參數、eFUSE |
+| `sh firmware/audit.sh .../application.asm` | 構建結果：flash 寫入和擦除函數的調用者及其參數、數據裡的函數地址、eFUSE |
+| `python3 host/ota2/check_write.py --flash FILE ...` | `flash_ota2.sh` 的檢查，對象換成 flash 映像文件而不是網卡 |
 
 ## 測過什麼，沒測過什麼
 
@@ -161,6 +197,17 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 從全新克隆的倉庫完整走一遍流程，得到的映像和第一台電腦上的 SHA-256 相同。
 
 沒有測過：第二塊網卡；把網絡橋接和光驅做成常駐映像。
+
+**2026-12-03 的修改沒有在網卡上測過。** 網卡從 2026-11-29 起已恢復原廠固件。這些修改通過了主機測試和審查腳本，
+但沒有在網卡上運行過：
+
+- 排行榜：每 30 秒寫一次，每次啟動最多擦除 16 次（`score_store.c`、`ap_portal.c`）。
+- 網頁服務器的超時（`ap_portal.c`）。
+- 結果扇區只經一個寫函數（`main.c` 的 `flash_word`）；`wifi_cfg.c` 只有一處擦除。
+- `flash_ota2.sh` 和 `write_ranges.sh` 裡 `check_write.py` 的檢查（只用 flash 映像文件測過，沒對真網卡跑過），
+  以及 `rtl_mem.py` 的設備選擇。
+
+用舊源碼構建，`mk_sdk_ota2.py --resident` 生成的映像和以前逐字節相同。
 
 ## 另一塊網卡：AIC8800DC（實驗中）
 
