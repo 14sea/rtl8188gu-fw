@@ -1,0 +1,59 @@
+# AIC8800DC 独立 Flash-XIP AP + lwIP 固件进展与状态说明
+
+本文档记录在 **AIC8800DC**（USB VID:PID `2604:0013`，Cortex-M4F，ROM1 + Flash-XIP）上脱离宿主 Linux 驱动独立运行 Wi-Fi AP（`AIC8800_TEST_AP`）与 lwIP 协议栈（DHCP + ICMP + HTTP）的当前工作进展、实现原理、已验证项及当前阻塞点。
+
+---
+
+## 一、干了哪些（Work Completed）
+
+1. **ROM1 启动、Flash-XIP 内存布局与安全审计**
+   - 梳理并锁定 AIC8800DC 只读保护 Flash 区域（`0x08000000–0x0800AFFF`、`0x08010000–0x0803EFFF`、`0x083FD000–0x083FFFFF`），将自定义固件链接到安全区域 `0x08200000+`（[`aic8800-lab/fw/aic8800dc_flash.ld`](../aic8800-lab/fw/aic8800dc_flash.ld)）。
+   - 编写并执行 [`aic8800-lab/fw/audit.sh`](../aic8800-lab/fw/audit.sh) 对 ELF 符号/段地址进行静态审计，确保无受保护 Flash 引用，且不将代码放入受 `MemManage` 保护的 `0x0016xxxx` 数据 SRAM。
+   - 通过 [`aic8800-lab/aic_flash.py`](../aic8800-lab/aic_flash.py) 与 [`aic8800-lab/load_fw_xip.py`](../aic8800-lab/load_fw_xip.py) 实现 `REBOOT=3` -> 弹出 MSC (`a69c:5721`) -> 烧录 `0x08200000` -> 上传 PHY/AGC/TXGAIN 表 -> `MM_ADD_IF(AP)` + `APM_START` -> 调用 `0x08200001` (`fw_entry`)。
+
+2. **ROM1 关键函数逆向与 SRAM 跳转表映射**
+   - 通过 USB `EP 0x02`/`0x82` 内存读写接口对 ROM1（`0x00010000–0x00049FFE`）与 SRAM 跳转表（`0x001103b8–0x00110980`）、`KE_EVT_HDLR`（`0x00110aec+`）进行反汇编分析。
+   - 确认了完整的 ROM1 MAC RX -> USB DMA 路径：
+     - `[0x00110640]` (`0x00026ec5`, `rxl_cntrl_evt`) 从 MAC RX 环弹出 `rx_swdesc`，调用 `0x000281b4` 剥离 FCS/尾部字节，再调用 `[0x0011064c]` (`0x00026bf5`)。
+     - 在 AP 模式（`vif->type == 2`）下，`0x00026bf5` 返回 `1`，随后 `0x00026ec4` 调用 **`[0x00110680]` (`0x00040a19`, `rxu_cntrl_frame_handle`)**；若 `[0x00110680]` 返回 `0`，`0x00026ec4` 会直接调用 `0x00028138` 将 `rx_swdesc` 归还硬件队列并通过 `[0x00110648]` (`0x000271e9`) 刷新 RX DMA，**不会阻塞在无人读取的 USB `EP 0x81` 上**。
+     - 定位 `rx_swdesc` 关键字段偏移：`+28` (`0x1c`) 为 `hw_dmadesc`（其 `+8` 为 802.11 `mpdu` 载荷地址），`+48` (`0x30`) 为已剥离 FCS 的 `uint16_t frmlen`，`+84` (`0x54`) 为 `statinfo`。
+
+3. **嵌入式 lwIP 协议栈与 AP 数据/管理面骨架**
+   - 移植精简版 lwIP（`aic8800-lab/lwip` + `aic8800-lab/fw/src/netif_aic.c`），配置静态 IP `192.168.4.1/24`、UDP `:67` 极简 DHCP Server（最多 16 个租约 `192.168.4.2+`）以及 TCP `:80` 静态 HTML 测试页。
+   - 在 `aic8800-lab/fw/src/main.c` 实现：
+     - `hook_ke_timer_evt`（挂接 `SRAM_KE_EVT_HDLR[3]`）：每 10ms 驱动 `aic_lwip_tick(10)`，并扫描 `SRAM_STA_INFO_TAB` (`0x00179000`) 为新关联 STA 发送 `ME_SET_CONTROL_PORT_REQ` 打开数据端口。
+     - `hook_rxu_ind`（挂接 `SRAM_RXU_FRM_HANDLE_FN` = `0x00110680`）：解析 802.11 管理帧（Open Auth `0xB0`、Assoc/Reassoc `0x00`/`0x20` -> 发送 `ME_STA_ADD_REQ` 与管理帧响应）及 ToDS 数据帧（转换 LLC/SNAP `AA AA 03 00 00 00` 为 802.3 以太网帧送入 `aic_lwip_rx_frame`），并返回 `0` 释放 `rx_swdesc`。
+     - TX 路径（`netif_aic.c` 中的 `aic_linkoutput` 与 `aic_send_mgmt_frame`）：从 `SRAM_TXDESC_FREE_LIST` (`0x00114CB4`) 分配描述符，填充 `aic_hostdesc` 并推入 `VIF_TX_LIST(0, ac)`，触发 `rom_ke_evt_set(0x40)`。
+
+---
+
+## 二、怎么干的（Technical Approach）
+
+- **Flash-XIP + SRAM 数据隔离**：代码与只读常量运行在 Flash `0x08200000+`，`.data`/`.bss` 位于可读写 SRAM，运行态诊断结构体 `FW_STATUS` 置于 `0x0016F000`（`sta_info_tab @ 0x00179000` 之前的空闲区域），便于主机通过 `DBG_MEM_READ_REQ` (`0x0400`) 实时观测内部计数与帧快照。
+- **为什么放弃早期 `hook_evt30` (`0x00115E44`) 方案**：
+  - 早期假设 USB `EP 0x81` 使用 `0x00115E44` 队列，实测 `chk_live_rx` 时 `0x00115E44 == 0` 且 `rx_hooks == 0`，而 `EP 0x81` 实际使用 DWC2 散聚 DMA 环（`0x00140218+` / `DIEPDMA1 = 0x00140298`），且在无宿主驱动消费 `EP 0x81` 时会导致缓冲积压。
+  - 改用 ROM1 MAC RX 上报入口 `0x00110680` 后，能在封包进入 USB DMA 前直接在片上完成处理并归还描述符。
+
+---
+
+## 三、验证了什么（Verified Results）
+
+1. **构建与 Flash 安全性验证**：
+   - `make clean && make -j4 && ./audit.sh build/aic_fw_xip.elf` 编译零错误通过，实测镜像大小：`text=21668, data=8, bss=21380`，`Audit passed: no protected Flash references.`。
+2. **Flash 烧录、XIP 启动与 APBring-up 验证**：
+   - `aic_flash.py` 成功擦写并校验 `0x08200000..0x08205FFF`（6 个 4KB 块 CRC32 校验全部通过）。
+   - `load_fw_xip.py` 成功完成 `MM_RESET` / `ME_CONFIG` / `MM_START` / `MM_ADD_IF(AP)` / `APM_START`（`status=0 vif=0 bcmc_staid=32`），调用 `0x08200001` 返回 `0xc0de0003`，`MM_GET_FW_VERSION_REQ` 触发 `hook_mm_get_fw_version`（`ver_hits=1`）。
+3. **片上 TX 初始化与实空口 RX Hook 验证**：
+   - 启动后 `FW_STATUS` 实测：`magic=0xc0de8800 boot=1 ver_hits=1 tx=1`（lwIP 启动免费 ARP 已推入 TX 队列）。
+   - 挂接 `0x00110680` 后，`rx_hooks` 在 Channel 6 实空口环境下稳定增长：`27` -> `2856` -> `22114`，且 `dbg_frm` 捕获到真实空口 `Probe Request`（`fc=0x0040`, `DA=ff:ff:ff:ff:ff:ff`, `len=147/283`），证明新 RX Hook 路径已正确拦截到 MAC 层收包。
+
+---
+
+## 四、目前阻塞到了哪里（Current Blockers）
+
+1. **端到端关联与 TCP/IP 通路尚未完成实测（Auth / Assoc / DHCP / Ping / HTTP）**：
+   - `rx_auth=0`、`rx_assoc=0`、`rx=0`、`arp=0`、`ip=0`、`leases=0`，尚未观测到客户端成功完成 Open Auth -> Assoc -> DHCP -> Ping -> HTTP 的完整闭环；因此 `handle_mgmt_rx`、`aic_send_mgmt_frame` 及 `ToDS` 数据帧转换路径在真实客户端关联场景下尚未通过端到端验证。
+2. **测试硬件 USB 连接中断（当前物理阻塞）**：
+   - 尝试用虚拟机内的第二块 AIC8800DC 网卡（`368b:88e5`）作为 STA 进行自动化联调时，因该网卡当时未初始化（`gate=0x0`），`MM_ADD_IF(STA)` 返回 `status=1`，随后在弹出 `a69c:572a` 后从虚拟机断开（`usb 2-3: USB disconnect`）。
+   - 主测试卡 `2604:0013` 在运行至 `rx_hooks=22114` 后出现 `EP 0x82` 调试读取超时（`TimeoutError: [Errno 110]`，疑似后续异常包或 TX/状态机触发固件卡死），执行 `USBDEVFS_RESET` 后从虚拟机断开（`usb 2-1: USB disconnect`）。
+   - **恢复前置条件**：需重新插拔/向虚拟机重连 `2604:0013`（及用于对测的 `368b:88e5` 或手机），重新烧录/启动 AP 后即可直接抓包定位 `rx_auth`/`rx_assoc` 与 TX 管理帧链路。
