@@ -2,6 +2,8 @@
 import os, struct, time
 from aic_mem import AicUsb, DBG_MEM_READ_REQ, DBG_MEM_READ_CFM, USB_TYPE_CFG_CMD_RSP
 
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
 def safe_read(dev, addr):
     dev.send_cmd(DBG_MEM_READ_REQ, struct.pack("<I", addr), expect_cfm=False)
     for _ in range(32):
@@ -22,7 +24,7 @@ def read_range(dev, start, size):
         out.extend(struct.pack("<I", safe_read(dev, start + off)))
     return bytes(out)
 
-os.makedirs("/home/peong/wplace/aic8800-lab/dumps", exist_ok=True)
+os.makedirs(LAB + "/dumps", exist_ok=True)
 dev = AicUsb(vid="2604", pid="0013")
 t0 = time.time()
 try:
@@ -30,11 +32,11 @@ try:
     print(f"2604:0013 probe 0x00010000 -> 0x{v_test:08x}")
 
     targets = [
-        (0x00010000, 0x0100, "/home/peong/wplace/aic8800-lab/dumps/rom_vt_10000.bin"),
-        (0x00100000, 0x0400, "/home/peong/wplace/aic8800-lab/dumps/sram_100000_100400.bin"),
-        (0x00110000, 0x1400, "/home/peong/wplace/aic8800-lab/dumps/sram_110000_111400.bin"),
-        (0x00150000, 0x0040, "/home/peong/wplace/aic8800-lab/dumps/sram_150000_40.bin"),
-        (0x00180000, 0x0040, "/home/peong/wplace/aic8800-lab/dumps/sram_180000_40.bin"),
+        (0x00010000, 0x0100, LAB + "/dumps/rom_vt_10000.bin"),
+        (0x00100000, 0x0400, LAB + "/dumps/sram_100000_100400.bin"),
+        (0x00110000, 0x1400, LAB + "/dumps/sram_110000_111400.bin"),
+        (0x00150000, 0x0040, LAB + "/dumps/sram_150000_40.bin"),
+        (0x00180000, 0x0040, LAB + "/dumps/sram_180000_40.bin"),
     ]
     for base, sz, path in targets:
         data = read_range(dev, base, sz)

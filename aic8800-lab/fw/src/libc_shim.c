@@ -71,3 +71,19 @@ int atoi(const char *s)
     while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
     return neg ? -v : v;
 }
+
+char *strchr(const char *s, int c)
+{
+    for (; *s; s++)
+        if (*s == (char)c) return (char *)s;
+    return (c == 0) ? (char *)s : NULL;
+}
+
+char *strstr(const char *h, const char *n)
+{
+    size_t k = strlen(n);
+    if (!k) return (char *)h;
+    for (; *h; h++)
+        if (*h == *n && !strncmp(h, n, k)) return (char *)h;
+    return NULL;
+}

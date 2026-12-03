@@ -26,3 +26,11 @@ __pycache__/
 score_test
 venv/
 .venv/
+
+# AIC8800DC lab: downloaded or made at build time (lwIP: fw/get_lwip.sh; driver and tables: extract_tables.py)
+aic8800-lab/lwip/
+aic8800-lab/driver/
+aic8800-lab/tables_8800dc.json
+aic8800-lab/dumps/
+aic8800-lab/fw/build/
+aic8800-lab/fw/src/game_page.c

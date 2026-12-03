@@ -93,10 +93,24 @@ struct fw_status_t {
     uint32_t dbg_frm[4];
     uint32_t rx_auth;
     uint32_t rx_assoc;
+    uint32_t rx_probe;          /* probe requests for this network (wildcard or our SSID) */
+    uint32_t tx_probe_resp;
+    uint32_t dns;               /* portal.c: DNS answers sent */
+    uint32_t http;              /* portal.c: HTTP requests */
+    uint32_t page;              /* portal.c: game pages sent */
+    uint32_t scores;            /* portal.c: scores that got into a list */
 };
 
+/* The access point. The host (load_fw_xip.py) starts it with the same SSID and channel; the firmware uses
+   them in its probe responses. AP_MAC is the BSSID that load_fw_xip.py gives to MM_ADD_IF. */
+#define AP_SSID     "Dongle-Arcade"
+#define AP_CHANNEL  6
+#define AP_MAC      { 0x02, 0x88, 0x00, 0xDC, 0xAB, 0xCD }
+
 /* Safely in 0x00160000..0x00178FFF free SRAM (below sta_info_tab @ 0x00179000) */
+#ifndef FW_STATUS   /* test/portal_test.c puts it in ordinary memory */
 #define FW_STATUS ((volatile struct fw_status_t *)0x0016F000)
+#endif
 
 static inline uint32_t irq_save(void) {
     uint32_t pm;

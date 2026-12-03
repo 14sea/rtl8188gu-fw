@@ -2,7 +2,7 @@
 import json, struct
 from aic_mem import AicUsb
 
-TABLES = json.load(open("/home/peong/wplace/aic8800-lab/tables_8800dc.json"))
+TABLES = json.load(open(LAB + "/tables_8800dc.json"))
 
 MM_RESET_REQ            = 0x0000
 MM_RESET_CFM            = 0x0001
@@ -24,6 +24,9 @@ APM_SET_BEACON_IE_REQ   = 0x1c08
 APM_SET_BEACON_IE_CFM   = 0x1c09
 
 from aic_mem import USB_TYPE_CFG_CMD_RSP
+
+import os
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
 
 def send_expect(dev, req_id, expected_cfm, param, name, timeout_ms=3000):
     dev.send_cmd(req_id, param, expect_cfm=False, timeout_ms=timeout_ms)

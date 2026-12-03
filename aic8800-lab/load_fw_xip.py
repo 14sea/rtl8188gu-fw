@@ -9,6 +9,11 @@ from aic_mem import (
 from bringup_common import init_8800dc_full
 
 XIP_ENTRY   = 0x08200001
+# The access point. The firmware has the same values in fw/include/aic_rom.h (AP_SSID, AP_CHANNEL, AP_MAC) and
+# uses them in its probe responses: change both together.
+AP_SSID     = b"Dongle-Arcade"
+AP_FREQ     = 2437              # channel 6
+AP_MAC      = bytes.fromhex("028800dcabcd")
 STATUS_ADDR = 0x0016F000
 
 MM_ADD_IF_REQ         = 0x0006
@@ -47,7 +52,7 @@ def start_open_ap(dev):
     ).ljust(95, b"\x00")
     dev.send_cmd(MM_SET_TXPWR_IDX_LVL_REQ, txpwr, expect_cfm=False)
     wait_cfm(dev, MM_SET_TXPWR_IDX_LVL_CFM)
-    mac = bytes.fromhex("028800dcabcd")
+    mac = AP_MAC
     dev.send_cmd(MM_ADD_IF_REQ, struct.pack("<Bx6sBx", 2, mac, 0), expect_cfm=False)
     pl = wait_cfm(dev, MM_ADD_IF_CFM)
     status, vif_idx = struct.unpack_from("<BB", pl, 0)
@@ -57,11 +62,11 @@ def start_open_ap(dev):
     bcast = b"\xff" * 6
     mgmt_hdr = struct.pack("<HH6s6s6sH", 0x0080, 0, bcast, mac, mac, 0)
     fixed_params = struct.pack("<QHH", 0, 100, 0x0401)
-    ssid = b"AIC8800_TEST_AP"
+    ssid = AP_SSID
     bcn_head = (mgmt_hdr + fixed_params +
                 bytes([0, len(ssid)]) + ssid +
                 bytes([1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]) +
-                bytes([3, 1, 6]))
+                bytes([3, 1, (AP_FREQ - 2407) // 5]))
     tim_ie = bytes([5, 4, 0, 1, 0, 0])
     bcn = bcn_head + tim_ie + bytes([50, 4, 0x30, 0x48, 0x60, 0x6c])
 
@@ -71,7 +76,7 @@ def start_open_ap(dev):
     basic_rates = struct.pack("<B12s", 4, bytes([0x82, 0x84, 0x8b, 0x96]))
     apm_start = struct.pack(
         "<13sxHBBbxIIB3xIHHH2xIHBB",
-        basic_rates, 2437, 0, 0, 20, 2437, 0, 0,
+        basic_rates, AP_FREQ, 0, 0, 20, AP_FREQ, 0, 0,
         0, len(bcn), len(bcn_head), 100, 0, 0x8e88, len(tim_ie), vif_idx
     )
     dev.send_cmd(APM_START_REQ, apm_start, expect_cfm=False)
@@ -81,7 +86,7 @@ def start_open_ap(dev):
     return bcmc_i
 
 def print_status(dev):
-    st = [r32(dev, STATUS_ADDR + i * 4) for i in range(24)]
+    st = [r32(dev, STATUS_ADDR + i * 4) for i in range(32)]
     print(
         f"FW_STATUS: magic=0x{st[0]:08x} boot=0x{st[1]:x} ver_hits={st[2]} "
         f"rx={st[6]} tx={st[7]} arp={st[8]} ip={st[9]} drop={st[10]} "
@@ -90,6 +95,10 @@ def print_status(dev):
     if st[13] > 0:
         print("  dbg_dma:", " ".join(f"0x{x:08x}" for x in st[16:20]))
         print("  dbg_frm:", " ".join(f"0x{x:08x}" for x in st[20:24]))
+    print(
+        f"  auth={st[24]} assoc={st[25]} probe_req={st[26]} probe_resp={st[27]} "
+        f"dns={st[28]} http={st[29]} page={st[30]} scores={st[31]}"
+    )
 
 def main():
     dev = AicUsb(vid="2604", pid="0013")

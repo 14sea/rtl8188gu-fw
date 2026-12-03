@@ -2,7 +2,10 @@
 import json, struct
 from aic_mem import AicUsb, HOST_START_APP_DUMMY
 
-TABLES = json.load(open("/home/peong/wplace/aic8800-lab/tables_8800dc.json"))
+import os
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
+TABLES = json.load(open(LAB + "/tables_8800dc.json"))
 
 MM_RESET_REQ            = 0x0000
 MM_VERSION_REQ          = 0x0004

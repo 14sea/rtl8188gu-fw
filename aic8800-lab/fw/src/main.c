@@ -14,7 +14,8 @@ void aic_send_mgmt_frame(const uint8_t *mpdu, uint16_t len);
 static uint32_t init_done = 0;
 static uint32_t port_open_mask = 0;
 
-static const uint8_t ap_mac[6] = { 0x02, 0x88, 0x00, 0xDC, 0xAB, 0xCD };
+static const uint8_t ap_mac[6] = AP_MAC;
+static uint32_t probe_budget = 0;      /* probe responses left in this 10 ms tick (hook_ke_timer_evt) */
 
 static int mac_eq(const uint8_t *a, const uint8_t *b)
 {
@@ -39,11 +40,58 @@ static void aic_send_me_sta_add(const uint8_t *sta_mac, uint16_t aid)
     rom_ke_msg_send(m);
 }
 
+/* Probe Request (wildcard SSID or ours) -> Probe Response with the same fields as the beacon of
+   load_fw_xip.py. The hook takes all received frames, so the ROM no longer passes probe requests to a host,
+   and nothing else answers them. Phones that scan actively see the network sooner with this. */
+static void handle_probe_req(const uint8_t *mpdu, uint16_t mpdu_len)
+{
+    static const uint8_t bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    static const char ssid[] = AP_SSID;
+    const uint8_t ssid_len = (uint8_t)(sizeof(ssid) - 1);
+    uint8_t resp[24 + 12 + 2 + 32 + 10 + 3 + 6];
+    uint16_t n = 0;
+
+    if (!mac_eq(mpdu + 4, bcast) && !mac_eq(mpdu + 4, ap_mac)) return;
+    if (!mac_eq(mpdu + 16, bcast) && !mac_eq(mpdu + 16, ap_mac)) return;
+    if (mpdu_len < 26 || mpdu[24] != 0) return;                     /* first element: SSID */
+    if (mpdu[25] != 0 && (mpdu[25] != ssid_len || 26U + ssid_len > mpdu_len)) return;
+    for (int i = 0; i < mpdu[25]; i++)
+        if (mpdu[26 + i] != (uint8_t)ssid[i]) return;
+    FW_STATUS->rx_probe++;
+    if (probe_budget == 0) return;
+    probe_budget--;
+
+    for (int i = 0; i < (int)sizeof(resp); i++) resp[i] = 0;
+    resp[0] = 0x50;                                                  /* Probe Response */
+    for (int i = 0; i < 6; i++) {
+        resp[4 + i]  = mpdu[10 + i];
+        resp[10 + i] = ap_mac[i];
+        resp[16 + i] = ap_mac[i];
+    }
+    n = 24 + 8;                                                      /* timestamp: 0 (the MAC may fill it) */
+    resp[n++] = 100; resp[n++] = 0;                                  /* beacon interval */
+    resp[n++] = 0x01; resp[n++] = 0x04;                              /* capability: ESS, short slot */
+    resp[n++] = 0; resp[n++] = ssid_len;
+    for (int i = 0; i < ssid_len; i++) resp[n++] = (uint8_t)ssid[i];
+    static const uint8_t ies[] = {
+        1, 8, 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24,        /* supported rates */
+        3, 1, AP_CHANNEL,                                            /* DS parameter set */
+        50, 4, 0x30, 0x48, 0x60, 0x6C,                               /* extended rates */
+    };
+    for (int i = 0; i < (int)sizeof(ies); i++) resp[n++] = ies[i];
+    aic_send_mgmt_frame(resp, n);
+    FW_STATUS->tx_probe_resp++;
+}
+
 static void handle_mgmt_rx(const uint8_t *mpdu, uint16_t mpdu_len)
 {
     if (mpdu_len < 24) return;
     uint16_t fc = (uint16_t)mpdu[0] | ((uint16_t)mpdu[1] << 8);
     if ((fc & 0x0C) != 0x00) return; /* Management frames only */
+    if ((fc & 0xFC) == 0x40) {
+        handle_probe_req(mpdu, mpdu_len);
+        return;
+    }
     const uint8_t *da = mpdu + 4;
     const uint8_t *sa = mpdu + 10;
     const uint8_t *bssid = mpdu + 16;
@@ -101,6 +149,7 @@ static int hook_mm_get_fw_version(uint16_t msgid, const void *param,
 static void hook_ke_timer_evt(int dummy)
 {
     ROM_ORIG_KE_TIMER(dummy);
+    probe_budget = 2;
     aic_lwip_tick(10);
     /* Ensure any newly added STA has its data control port opened */
     for (uint8_t i = 0; i < 8; i++) {

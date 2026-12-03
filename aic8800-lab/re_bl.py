@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-import struct
+import os, struct
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
 BASE = 0x08000000
-data = open("/home/peong/wplace/aic8800-lab/dumps/bootloader.bin", "rb").read()
+data = open(LAB + "/dumps/bootloader.bin", "rb").read()
 md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
 
 def disasm(off, length):

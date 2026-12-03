@@ -2,8 +2,10 @@
 import os, struct, time
 from aic_mem import AicUsb, DBG_MEM_READ_REQ, DBG_MEM_READ_CFM, USB_TYPE_CFG_CMD_RSP
 
-os.makedirs("/home/peong/wplace/aic8800-lab/dumps", exist_ok=True)
-out_path = "/home/peong/wplace/aic8800-lab/dumps/fw2_full.bin"
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
+os.makedirs(LAB + "/dumps", exist_ok=True)
+out_path = LAB + "/dumps/fw2_full.bin"
 START = 0x08010000
 SIZE  = 0x2F000  # 192512 bytes (0x08010000..0x0803EFFF)
 

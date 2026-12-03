@@ -32,10 +32,22 @@ LWIP_SRCS = \
 	$(LWIP_DIR)/core/ipv4/ip4_addr.c \
 	$(LWIP_DIR)/netif/ethernet.c
 
-SRCS = src/main.c src/libc_shim.c src/netif_aic.c $(LWIP_SRCS)
+GAME_HTML = ../../firmware/src/game.html
+MK_PAGE   = ../../host/ota2/mk_game_page.py
+
+SRCS = src/main.c src/libc_shim.c src/netif_aic.c src/portal.c src/game_page.c $(LWIP_SRCS)
 OBJS = $(SRCS:.c=.o)
 
 all: build/aic_fw_xip.bin
+
+$(LWIP_DIR)/core/tcp.c:
+	@echo "lwIP is not in ../lwip: run sh get_lwip.sh first" && false
+
+$(OBJS): $(LWIP_DIR)/core/tcp.c
+
+# the same page as the RTL8188GU access point (one source: firmware/src/game.html)
+src/game_page.c: $(GAME_HTML) $(MK_PAGE)
+	python3 $(MK_PAGE) $(GAME_HTML) $@
 
 build/aic_fw_xip.elf: $(OBJS) $(LDSCRIPT)
 	@mkdir -p build
@@ -45,6 +57,19 @@ build/aic_fw_xip.elf: $(OBJS) $(LDSCRIPT)
 build/aic_fw_xip.bin: build/aic_fw_xip.elf
 	$(OBJCOPY) -O binary $< $@
 
+# portal.c with the real lwIP on the computer (test/portal_test.c); HOSTCC is the computer's compiler
+HOSTCC ?= cc
+test: build/portal_test
+	./build/portal_test
+
+build/portal_test: test/portal_test.c src/portal.c src/game_page.c $(LWIP_SRCS) include/aic_rom.h include/lwipopts.h \
+		test/include/lwipopts.h test/include/arch/cc.h test/include/test_status.h
+	@mkdir -p build
+	$(HOSTCC) -O1 -g -Wall -Wextra -fsanitize=address,undefined -Itest/include -Iinclude -I$(LWIP_DIR)/include \
+		-include test/include/test_status.h -o $@ test/portal_test.c src/portal.c src/game_page.c $(LWIP_SRCS)
+
+.PHONY: all clean test
+
 clean:
-	rm -f $(OBJS)
+	rm -f $(OBJS) src/game_page.c
 	rm -rf build

@@ -3,7 +3,10 @@ import re, struct
 from collections import Counter
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 
-PATH = "/home/peong/wplace/aic8800-lab/dumps/fw2_full.bin"
+import os
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
+PATH = LAB + "/dumps/fw2_full.bin"
 BASE = 0x08010000
 data = open(PATH, "rb").read()
 print(f"Loaded {PATH}: {len(data)} bytes (0x{len(data):x})")

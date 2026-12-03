@@ -12,8 +12,11 @@
 static volatile uint32_t ms_ticks = 0;
 static struct netif aic_netif;
 
-/* 4-slot static TX buffer: 0x8C LMAC scratch + 0x1C hostdesc + 1600 payload */
-#define TX_SLOT_COUNT   4
+/* 8-slot static TX buffer: 0x8C LMAC scratch + 0x1C hostdesc + 1600 payload.
+   The slots are used in turn with no TX-done check: a slot must not come round again before the ROM has sent
+   the frame in it. 8 slots and TCP_SND_BUF = 2 * TCP_MSS (lwipopts.h) keep the burst short. Not yet verified
+   on the chip with a full page (about 9 KB). */
+#define TX_SLOT_COUNT   8
 #define TX_SLOT_STRIDE  1792
 #define TX_LMAC_HDR_SZ  0x8C
 #define TX_HOSTDESC_SZ  0x1C
@@ -276,41 +279,7 @@ static void dhcp_recv(void *arg, struct udp_pcb *upcb, struct pbuf *p,
     pbuf_free(rp);
 }
 
-/* ---------------- Minimal TCP :80 HTTP Server ---------------- */
-static const char http_resp[] =
-    "HTTP/1.1 200 OK\r\n"
-    "Content-Type: text/html; charset=utf-8\r\n"
-    "Connection: close\r\n\r\n"
-    "<!DOCTYPE html><html><head><title>AIC8800DC Standalone AP</title></head>"
-    "<body style='font-family:sans-serif;padding:24px'>"
-    "<h1>AIC8800DC Standalone lwIP AP</h1>"
-    "<p>Running directly on AIC8800DC Cortex-M4F Flash-XIP + ROM FullMAC (no host OS driver)!</p>"
-    "<ul><li>IP: 192.168.4.1</li><li>SSID: AIC8800_TEST_AP (Ch 6)</li></ul>"
-    "</body></html>";
-
-static err_t http_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
-{
-    (void)arg;
-    if (!p || err != ERR_OK) {
-        if (p) pbuf_free(p);
-        tcp_close(tpcb);
-        return ERR_OK;
-    }
-    tcp_recved(tpcb, p->tot_len);
-    pbuf_free(p);
-    tcp_write(tpcb, http_resp, sizeof(http_resp) - 1, TCP_WRITE_FLAG_COPY);
-    tcp_output(tpcb);
-    tcp_close(tpcb);
-    return ERR_OK;
-}
-
-static err_t http_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
-{
-    (void)arg;
-    if (err != ERR_OK || !newpcb) return ERR_VAL;
-    tcp_recv(newpcb, http_recv);
-    return ERR_OK;
-}
+void portal_start(void);   /* portal.c: DNS and HTTP (the game page) */
 
 void aic_lwip_start(void)
 {
@@ -328,11 +297,7 @@ void aic_lwip_start(void)
         udp_recv(dhcp_pcb, dhcp_recv, NULL);
     }
 
-    struct tcp_pcb *pcb = tcp_new();
-    if (pcb && tcp_bind(pcb, IP_ADDR_ANY, 80) == ERR_OK) {
-        pcb = tcp_listen(pcb);
-        tcp_accept(pcb, http_accept);
-    }
+    portal_start();
 }
 
 void aic_lwip_rx_frame(const uint8_t *frame, uint16_t len)

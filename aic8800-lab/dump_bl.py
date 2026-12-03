@@ -2,8 +2,10 @@
 import os, struct, time
 from aic_mem import AicUsb
 
-os.makedirs("/home/peong/wplace/aic8800-lab/dumps", exist_ok=True)
-out_path = "/home/peong/wplace/aic8800-lab/dumps/bootloader.bin"
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
+os.makedirs(LAB + "/dumps", exist_ok=True)
+out_path = LAB + "/dumps/bootloader.bin"
 size = 0xB000
 dev = AicUsb()
 t0 = time.time()

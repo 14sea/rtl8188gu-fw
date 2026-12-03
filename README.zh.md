@@ -162,6 +162,11 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 
 沒有測過：第二塊網卡；把網絡橋接和光驅做成常駐映像。
 
+## 另一塊網卡：AIC8800DC（實驗中）
+
+`aic8800-lab/` 是第二塊網卡 AIC8800DC 的工作：它的固件從該芯片的 flash 啟動同樣的遊戲熱點，還沒有在設備上測過。說明見
+[aic8800-lab/README.md](aic8800-lab/README.md)（英文）和 [docs/AIC8800DC_STATUS.md](docs/AIC8800DC_STATUS.md)（中文）。
+
 ## 許可
 
 本項目自己的文件使用 MIT 許可（見 `LICENSE`）。Realtek SDK 不在本倉庫內；`sdk.patch` 和 `project.patch`

@@ -3,6 +3,8 @@ import os, re, struct, time
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 from aic_mem import AicUsb, DBG_MEM_READ_REQ, DBG_MEM_READ_CFM, USB_TYPE_CFG_CMD_RSP
 
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
 md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
 
 def safe_read(dev, addr):
@@ -27,7 +29,7 @@ def read_range(dev, start, size):
 
 # 1. Inspect fw2 Reset_Handler raw bytes & literal pool
 print("=== [1] fw2_full.bin Reset_Handler raw (0x0801a2dc..0x0801a340) ===")
-fw2 = open("/home/peong/wplace/aic8800-lab/dumps/fw2_full.bin", "rb").read()
+fw2 = open(LAB + "/dumps/fw2_full.bin", "rb").read()
 for off in range(0xa2dc, 0xa340, 16):
     print(f"  0x{0x08010000+off:08x}: " + fw2[off:off+16].hex())
 print("Disasm with skipdata=True:")
@@ -42,7 +44,7 @@ for off in (0xa2dc, 0xa2e2, 0xa2e6, 0xa2f0, 0xa300):
 
 # 2. Inspect rom_15800_17000.bin
 print("\n=== [2] dumps/rom_15800_17000.bin ===")
-r15 = open("/home/peong/wplace/aic8800-lab/dumps/rom_15800_17000.bin", "rb").read()
+r15 = open(LAB + "/dumps/rom_15800_17000.bin", "rb").read()
 for m in re.finditer(rb"[\x20-\x7e]{5,}", r15):
     print(f"  str @ 0x{0x00015800+m.start():08x}: {m.group().decode()}")
 
@@ -51,7 +53,7 @@ dev = AicUsb(vid="368b", pid="88e5")
 try:
     print("\n=== [3] Live ROM Vector Table (0x00000000..0x00000100) ===")
     rom_vt = read_range(dev, 0x00000000, 0x100)
-    open("/home/peong/wplace/aic8800-lab/dumps/rom_vt_0000.bin", "wb").write(rom_vt)
+    open(LAB + "/dumps/rom_vt_0000.bin", "wb").write(rom_vt)
     for off in range(0, 0x100, 16):
         w = struct.unpack_from("<4I", rom_vt, off)
         print(f"  0x{off:08x}: " + " ".join(f"{x:08x}" for x in w))
@@ -75,13 +77,13 @@ try:
 
     print("\n=== [6] Dump SRAM 0x00100000..0x00100400 & 0x00110000..0x00111400 ===")
     sram10 = read_range(dev, 0x00100000, 0x400)
-    open("/home/peong/wplace/aic8800-lab/dumps/sram_100000_100400.bin", "wb").write(sram10)
+    open(LAB + "/dumps/sram_100000_100400.bin", "wb").write(sram10)
     for off in range(0, 0x100, 16):
         w = struct.unpack_from("<4I", sram10, off)
         print(f"  0x{0x00100000+off:08x}: " + " ".join(f"{x:08x}" for x in w))
 
     sram11 = read_range(dev, 0x00110000, 0x1400)
-    open("/home/peong/wplace/aic8800-lab/dumps/sram_110000_111400.bin", "wb").write(sram11)
+    open(LAB + "/dumps/sram_110000_111400.bin", "wb").write(sram11)
     print("  Saved sram_110000_111400.bin! Summary of non-zero pointers in 0x00110000..0x0011019c:")
     for off in range(0, 0x19c, 4):
         v, = struct.unpack_from("<I", sram11, off)

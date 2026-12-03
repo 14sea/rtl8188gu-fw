@@ -57,3 +57,25 @@
    - 尝试用虚拟机内的第二块 AIC8800DC 网卡（`368b:88e5`）作为 STA 进行自动化联调时，因该网卡当时未初始化（`gate=0x0`），`MM_ADD_IF(STA)` 返回 `status=1`，随后在弹出 `a69c:572a` 后从虚拟机断开（`usb 2-3: USB disconnect`）。
    - 主测试卡 `2604:0013` 在运行至 `rx_hooks=22114` 后出现 `EP 0x82` 调试读取超时（`TimeoutError: [Errno 110]`，疑似后续异常包或 TX/状态机触发固件卡死），执行 `USBDEVFS_RESET` 后从虚拟机断开（`usb 2-1: USB disconnect`）。
    - **恢复前置条件**：需重新插拔/向虚拟机重连 `2604:0013`（及用于对测的 `368b:88e5` 或手机），重新烧录/启动 AP 后即可直接抓包定位 `rx_auth`/`rx_assoc` 与 TX 管理帧链路。
+
+---
+
+## 五、2026-12-03 合并前的修改：游戏热点（贪吃蛇）
+
+目标：和 RTL8188GU 一样，手机连上开放网络 `Dongle-Arcade` 后自动弹出游戏页（贪吃蛇 + 方块雨）。页面和 RTL8188GU 用同一个文件 `firmware/src/game.html`，构建时生成 `fw/src/game_page.c`。
+
+改了什么：
+
+- **`fw/src/portal.c`（新）**：DNS（UDP 53，所有 A 记录答 `192.168.4.1`）+ HTTP（Host 不是 `192.168.4.1` 一律 302 跳到首页，触发手机的“登录网络”弹窗；`/` 游戏页；`/s` 排行榜 JSON，只存在 RAM；`/d` 以文本给出 `FW_STATUS` 计数器）。lwIP raw API，最多 4 个连接，10 秒无进展关闭；游戏页（约 9.5 KB）从 Flash 直接分段发送，不复制。原来 `netif_aic.c` 里的测试页去掉了。
+- **`fw/src/main.c`**：新增 Probe Response。钩子收走了所有管理帧，原来没有人回应探测请求；现在对通配 SSID 或本网络的探测请求回应（每 10 ms 最多 2 个）。`AP_SSID` / `AP_CHANNEL` / `AP_MAC` 放进 `aic_rom.h`，`load_fw_xip.py` 用同样的值（改的话两边一起改）。
+- **`FW_STATUS`** 新增 6 个计数器（第 26–31 字）：`rx_probe`、`tx_probe_resp`、`dns`、`http`、`page`、`scores`；`load_fw_xip.py` 会打印。
+- **`netif_aic.c`**：TX 槽从 4 个改为 8 个。槽是轮流使用的，没有“发送完成”检查；一页要连续发好几个 TCP 段，4 个槽可能在 ROM 发出前被覆盖。`TCP_SND_BUF` 保持 2×MSS 以限制突发。**这一点要在实机上确认。**
+- **链接脚本**：RAM 长度从 124K 改为 `0xF000`。原来的长度越过了 `FW_STATUS`（`0x0016F000`）和 ROM 的 `sta_info_tab`（`0x00179000`），`.bss` 变大时链接不会报错。现在 `.bss` 到 `0x16A638`。
+- **仓库整理**：lwIP 不再放进仓库，改为 `fw/get_lwip.sh` 从官方下载并校验 SHA-256（已核对：原来提交的副本就是官方 2.1.3 的 `src/`，只是换行符从 CRLF 改成了 LF）。`tables_8800dc.json` 来自 GPL 的厂商驱动，不放进 MIT 仓库，改为 `extract_tables.py` 从固定版本的驱动生成（已核对：生成结果和原来提交的完全一致）；`extract_tables.py` 里的 `eval` 换成只认整数表达式的解析器。所有写死的本机绝对路径改为相对脚本目录。删了一次性的 `patch_mem.py`（`aic_mem.py` 里已经是补丁后的样子）。
+
+验证了什么（在电脑上，没有设备）：
+
+- `make` + `audit.sh` 通过（arm-none-eabi-gcc 13.3：`text=34400 data=8 bss=42544`）。
+- `make test`（`fw/test/portal_test.c`）：真实的 lwIP + `portal.c`，客户端经回环连接，开 ASan/UBSan。游戏页逐字节一致、各种联网检测的 302、排行榜（排序、前 5、非法输入）、`/d`、DNS 应答、分两次发来的请求、4 个槽占满时第 5 个连接被拒、空闲 10 秒后槽位释放、连续 40 个请求不丢槽，全部通过。
+
+没有验证（需要设备）：Probe Response 帧手机是否接受；认证/关联；DHCP；8 个 TX 槽在整页发送时是否够用；`0x00160000–0x0016A638` 这段 RAM 在 ROM 运行时确实空闲。实机测试时先看 `load_fw_xip.py` 打印的计数器，再用手机打开 `http://192.168.4.1/d`。

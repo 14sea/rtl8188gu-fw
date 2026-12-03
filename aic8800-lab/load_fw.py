@@ -18,9 +18,11 @@ from bringup_common import (
     MM_START_REQ, MM_START_CFM,
 )
 
+LAB = os.path.dirname(os.path.abspath(__file__))   # the aic8800-lab directory
+
 FW_BASE    = 0x00150000
 STATUS_ADDR = 0x0017F000
-BIN_PATH   = "/home/peong/wplace/aic8800-lab/fw/build/aic_fw.bin"
+BIN_PATH   = LAB + "/fw/build/aic_fw.bin"
 
 def wait_cfm(dev, expected_id, timeout_ms=1500):
     for _ in range(32):
