@@ -6,6 +6,9 @@
 # the captive portal redirect, the game page (compared with PAGE_EXPECTED.bin), the score list, timing.
 # The WSL default route and DNS are not changed (dhcpcd runs with no gateway and no resolv.conf hook).
 # At the end the adapter is disconnected and set down. The output is also in ap_test_last.txt.
+# Step 9 (firmware of 2026-12-03 and later): the time limits of the web server, and a score for the check of the
+# 30 s flash write (the script prints the time after which the power can go off; then read flash 0x7000).
+# Step 9 adds one iptables rule for a short time (a client that does not acknowledge); cleanup removes it.
 D=$(cd "$(dirname "$0")" && pwd)
 PAGE=${1:-}
 if [ -z "$PAGE" ]; then     # the page as mk_game_page.py puts it into the firmware
@@ -31,7 +34,10 @@ done
 pass=0; fail=0
 ok()  { echo "    PASS: $*"; pass=$((pass + 1)); }
 bad() { echo "    FAIL: $*"; fail=$((fail + 1)); }
+NOACK_PORT=50555
+noack_rule() { iptables "$1" INPUT -i "$IF" -p tcp -s "$AP" --sport 80 --dport $NOACK_PORT -j DROP; }
 cleanup() {
+    noack_rule -D 2>/dev/null
     iw dev "$IF" disconnect 2>/dev/null
     dhcpcd -4 -x "$IF" >/dev/null 2>&1
     ip addr flush dev "$IF" 2>/dev/null
@@ -156,4 +162,67 @@ t0=$(date +%s.%N); n=0
 for i in $(seq 1 30); do curl -s -m 10 --interface "$ADDR" -o /dev/null "http://$AP/" && n=$((n + 1)); done
 awk -v a="$t0" -v b="$(date +%s.%N)" -v n=$n 'BEGIN{printf "    %d of 30 good, %.2f s in total, %.0f ms for each page\n", n, b-a, (b-a)*1000/30}'
 [ $n = 30 ] && ok "30 of 30 page requests" || bad "$n of 30 page requests"
+
+echo "--- 9. time limits of the web server (one task: a slow client must not stop it)"
+export AP ADDR IF NOACK_PORT
+python3 -I - <<'PY'
+import os, socket, struct, subprocess, sys, time
+ap, src, port = os.environ["AP"], os.environ["ADDR"], int(os.environ["NOACK_PORT"])
+def conn(lport=0):
+    s = socket.socket(); s.bind((src, lport)); s.settimeout(30); s.connect((ap, 80)); return s
+def page():
+    t = time.time(); s = conn(); s.sendall(b"GET / HTTP/1.1\r\nHost: %s\r\n\r\n" % ap.encode()); d = b""
+    while True:
+        r = s.recv(65536)
+        if not r: break
+        d += r
+    s.close(); return time.time() - t, d.startswith(b"HTTP/1.1 200"), len(d)
+def closed_after(s, t0, limit=20):
+    s.settimeout(limit)
+    try:
+        while s.recv(4096): pass
+        return time.time() - t0
+    except socket.timeout:
+        return None
+res = []
+# a: a client that connects and sends nothing; a second client asks for the page
+a = conn(); t0 = time.time()
+dt, ok, n = page(); ca = closed_after(a, t0)
+print("    a. silent client closed by the server after %s s; second client: page %s, %d bytes in %.1f s" % ("%.1f" % ca if ca else "NO CLOSE", ok, n, dt))
+res.append(("silent client is closed after about 5 s, the next client gets the page", ca is not None and 4 <= ca <= 7.5 and ok and dt < 9))
+# b: a client that sends its request one byte each second (each part in time, the full request not)
+b = conn(); t0 = time.time(); msg = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"; cb = None
+for ch in msg:
+    try:
+        b.send(bytes([ch])); b.settimeout(1.0)
+        if b.recv(4096) == b"": cb = time.time() - t0; break
+    except socket.timeout: pass
+    except OSError: cb = time.time() - t0; break
+print("    b. client that sends 1 byte each second: closed after %s s" % ("%.1f" % cb if cb else "NO CLOSE (%d s)" % len(msg)))
+res.append(("slow request is closed after about 5 s in total", cb is not None and 4 <= cb <= 7.5))
+# c: a client that sends a request and then does not acknowledge (its packets from the server are dropped)
+c = conn(port); c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+subprocess.run(["iptables", "-I", "INPUT", "-i", os.environ["IF"], "-p", "tcp", "-s", ap, "--sport", "80", "--dport", str(port), "-j", "DROP"], check=True)
+try:
+    c.sendall(b"GET / HTTP/1.1\r\nHost: %s\r\n\r\n" % ap.encode()); time.sleep(0.5)
+    dt, ok, n = page()
+finally:
+    subprocess.run(["iptables", "-D", "INPUT", "-i", os.environ["IF"], "-p", "tcp", "-s", ap, "--sport", "80", "--dport", str(port), "-j", "DROP"])
+    c.close()
+print("    c. client that does not acknowledge the answer: the next client got the page (%s, %d bytes) after %.1f s" % (ok, n, dt))
+res.append(("a client that does not take the answer stops the server for about 15 s only", ok and 8 <= dt <= 22))
+time.sleep(1)
+good = sum(page()[1] for _ in range(5))
+print("    after the tests: %d of 5 page requests good" % good)
+res.append(("the server answers normally after the tests", good == 5))
+for name, r in res:
+    print("    %s: %s" % ("PASS" if r else "FAIL", name))
+sys.exit(0 if all(r for _, r in res) else 1)
+PY
+[ $? = 0 ] && ok "time limits of the web server" || bad "time limits of the web server"
+v=$(( $(date +%s) % 100000 + 100000 ))
+r=$(curl -s -m 6 --interface "$ADDR" "http://$AP/s?g=1&n=FLUSH&v=$v")
+echo "$r" | grep -q "\"FLUSH\",$v" && ok "score FLUSH $v is in the RAM list" || bad "score FLUSH $v not in the list: $r"
+echo "    flash check: the firmware writes new scores at most each 30 s. Power off not before $(date -d '+40 sec' +%T),"
+echo "    then with the vendor firmware read flash 0x7000: the records must have AAA 120, BBB 300, CCC 45, FLUSH $v."
 iw dev "$IF" link | grep -E 'signal|bitrate' | tr -s ' \t\n' ' ' | sed 's/^/    link at the end: /'; echo

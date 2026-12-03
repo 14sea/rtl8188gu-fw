@@ -19,6 +19,9 @@
  *                                   5 good start reported, 6 first DNS query, 7 first HTTP request)
  * One connection at a time, each closed after the answer. Time limits for each connection: REQ_MS to receive the
  * request, ANSWER_MS to send the answer (non-blocking sends: a client that does not read cannot stop the server).
+ * HTTP uses the netconn API, not sockets: a connection whose answer did not go out in time is aborted (RST). A
+ * normal close keeps its unacknowledged data in the lwIP heap (MEM_SIZE, 5 KB) for minutes of retransmissions,
+ * and then the next answers cannot get memory (2026-12-03 on the dongle: the next client waited 29.5 s).
  * Progress markers (diag_mark, result sector): MK_AP_* below. 10 s after the servers are up the program reports
  * a "good start" to the resident stub (arm_mark_good(), main.c).
  * This file does not write to the flash itself (score_store.c and main.c do).
@@ -30,6 +33,9 @@
 #include "wifi_util.h"
 #include "lwip_netconf.h"
 #include "lwip/sockets.h"
+#include "lwip/api.h"
+#include "lwip/tcp.h"
+#include "lwip/tcpip.h"
 #include "dhcp/dhcps.h"
 #include "portal_key.h"
 #include <string.h>
@@ -68,6 +74,7 @@ extern const unsigned int game_page_len;
 
 static u32 seen;                /* bit k: marker k - MK_AP_DNS was written */
 static u32 answer_end;          /* tick count at which the answer of this connection must be sent */
+static int send_failed;         /* the answer of this connection did not go out: abort the connection */
 static char req[1024];
 static char out[700];
 
@@ -140,30 +147,35 @@ static int ms_to(u32 t)
 	return d > 0 ? d : 0;
 }
 
-/* send all, but stop at answer_end: non-blocking sends, and a wait when the send buffer is full */
-static int send_all(int s, const char *p, int len)
+/*
+ * Send all, but stop at answer_end: non-blocking sends, and a wait when the send buffer is full.
+ * With MSG_DONTWAIT, lwIP 1.4.1 gives EWOULDBLOCK when the send buffer has no space, and ENOMEM when tcp_write()
+ * has no free segment or pbuf (a blocking send waits in that case). Both are temporary: wait and send again.
+ * (2026-12-03 on the dongle: with ENOMEM as an error, the page stopped after 4380 of 9537 bytes.)
+ */
+static int send_all(struct netconn *s, const char *p, int len)
 {
-	int n, e;
-	socklen_t el;
+	size_t w;
+	err_t e;
 
 	while (len > 0) {
-		n = lwip_send(s, p, len > 1460 ? 1460 : len, MSG_DONTWAIT);
-		if (n > 0) {
-			p += n;
-			len -= n;
+		w = 0;
+		e = netconn_write_partly(s, p, len > 1460 ? 1460 : len, NETCONN_COPY | NETCONN_DONTBLOCK, &w);
+		if (e == ERR_OK && w > 0) {
+			p += w;
+			len -= w;
 			continue;
 		}
-		e = 0;
-		el = sizeof(e);
-		lwip_getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el);
-		if ((n < 0 && e != EWOULDBLOCK && e != EAGAIN) || ms_to(answer_end) == 0)
-			return -1;      /* an error of the connection, or the time is over */
+		if ((e != ERR_OK && e != ERR_WOULDBLOCK && e != ERR_MEM) || ms_to(answer_end) == 0) {
+			send_failed = 1;        /* an error of the connection, or the time is over */
+			return -1;
+		}
 		vTaskDelay(20);
 	}
 	return 0;
 }
 
-static void reply(int s, const char *status, const char *type, const char *extra, const char *body, int len)
+static void reply(struct netconn *s, const char *status, const char *type, const char *extra, const char *body, int len)
 {
 	int n = snprintf(out, sizeof(out),
 			 "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n%sCache-Control: no-store\r\n"
@@ -214,9 +226,10 @@ static void add_score(const char *q)
 		once(MK_AP_SCORE, value);
 }
 
-static void serve(int s)
+static void serve(struct netconn *s)
 {
 	static char body[400];
+	struct netbuf *nb;
 	char *path, *host, *e;
 	int n = 0, r, ms;
 	u32 req_end = xTaskGetTickCount() + REQ_MS;
@@ -226,8 +239,11 @@ static void serve(int s)
 		ms = ms_to(req_end);    /* the time for the full request, not for each part */
 		if (ms == 0)
 			break;
-		lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &ms, sizeof(ms));
-		r = lwip_recv(s, req + n, sizeof(req) - 1 - n, 0);
+		netconn_set_recvtimeout(s, ms);
+		if (netconn_recv(s, &nb) != ERR_OK)
+			break;          /* time over, or the connection is closed */
+		r = netbuf_copy_partial(nb, req + n, sizeof(req) - 1 - n, 0);
+		netbuf_delete(nb);
 		if (r <= 0)
 			break;
 		n += r;
@@ -310,34 +326,41 @@ static void serve(int s)
 	reply(s, "404 Not Found", "text/plain", "", "not found", 9);
 }
 
+/* runs in the tcpip thread: send RST and free the pcb with its unacknowledged data */
+static void abort_conn(void *arg)
+{
+	struct netconn *c = arg;
+
+	if (c->pcb.tcp)                 /* NULL if lwIP removed the pcb already (err_tcp) */
+		tcp_abort(c->pcb.tcp);
+}
+
 static void http_task(void *param)
 {
-	struct sockaddr_in sa;
-	int ls, s, on = 1, wait = 1000;
+	struct netconn *l, *c;
 	u32 last_flush;
 	(void)param;
 
-	ls = lwip_socket(AF_INET, SOCK_STREAM, 0);
-	memset(&sa, 0, sizeof(sa));
-	sa.sin_family = AF_INET;
-	sa.sin_port = htons(80);
-	sa.sin_addr.s_addr = htonl(INADDR_ANY);
-	lwip_setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-	if (ls < 0 || lwip_bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0 || lwip_listen(ls, 4) < 0) {
+	l = netconn_new(NETCONN_TCP);
+	if (!l || netconn_bind(l, IP_ADDR_ANY, 80) != ERR_OK || netconn_listen_with_backlog(l, 4) != ERR_OK) {
 		diag_mark(MK_AP_HTTP, 0xFFFFFF);
 		vTaskDelete(NULL);
 	}
-	/* accept() returns each second also with no client: then this task writes new high scores (the scores
+	/* accept returns each second also with no client: then this task writes new high scores (the scores
 	 * are changed only in this task, so there is no lock) */
-	lwip_setsockopt(ls, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+	netconn_set_recvtimeout(l, 1000);
 	last_flush = xTaskGetTickCount();
 	for (;;) {
-		s = lwip_accept(ls, NULL, NULL);
-		if (s >= 0) {
-			serve(s);
-			lwip_close(s);
+		c = NULL;
+		if (netconn_accept(l, &c) == ERR_OK && c) {
+			send_failed = 0;
+			serve(c);
+			/* the tcpip thread does the messages in order: the abort comes before the delete */
+			if (send_failed)
+				tcpip_callback(abort_conn, c);
+			netconn_delete(c);
 		} else {
-			vTaskDelay(10);         /* if accept() fails at once (no free socket), not a busy loop */
+			vTaskDelay(10);         /* if accept fails at once (no free netconn), not a busy loop */
 		}
 		if ((u32)(xTaskGetTickCount() - last_flush) >= FLUSH_MS) {
 			score_flush();

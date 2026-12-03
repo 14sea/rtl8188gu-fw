@@ -178,8 +178,10 @@ firmware is selected before the new stub runs.
   each 30 seconds. Thus a score from the last 30 seconds before a power-off can be lost. After each start, the
   firmware erases the score sector not more than 16 times. When this limit is used, the scores stay in RAM
   until the next start. Thus a client that sends many scores cannot wear out the flash.
-- The web server has one task. It closes a connection that does not send its request in 5 seconds, or that
-  does not take the answer in 15 seconds. Thus one slow client cannot stop the server for the others.
+- The web server has one task. It closes a connection that does not send its request in 5 seconds. It
+  aborts a connection that does not take the answer in 15 seconds (RST): thus the data that the client did
+  not acknowledge does not stay in the 5 KB heap of lwIP. Thus one slow client cannot stop the server for
+  the others.
 
 ## How the resident start works
 
@@ -203,7 +205,7 @@ firmware is resident, but for the one bit that goes back to the vendor firmware.
 |---|---|
 | `python host/ota2/stub_resident.py test` | The stub in an emulator: more than 2000 states of the counters, also random data |
 | `gcc -DHOST_TEST -DSTORE='"../../firmware/src/score_store.c"' host/ota2/score_test.c` | The high score log: restarts, a full sector, power cuts, random data |
-| `sudo bash host/ota2/ap_test.sh` | The access point, from a second WiFi adapter: scan, DHCP, DNS, redirect, page, scores |
+| `sudo bash host/ota2/ap_test.sh` | The access point, from a second WiFi adapter: scan, DHCP, DNS, redirect, page, scores, the time limits of the web server (a silent client, a slow request, a client that does not acknowledge) |
 | `sh firmware/audit.sh .../application.asm` | The build: callers of the flash write and erase functions, their arguments, function addresses in data, eFUSE |
 | `python3 host/ota2/check_write.py --flash FILE ...` | The checks of `flash_ota2.sh`, on a flash image file instead of the dongle |
 
@@ -216,15 +218,26 @@ SHA-256 as the image from the first computer.
 
 Not tested: a second dongle; the network bridge and the CD-ROM as resident images.
 
-**Changes of 2026-12-03 that are not tested on the dongle.** The dongle has the vendor firmware again since
-2026-11-29. These changes passed the host tests and the audit, but did not run on the dongle:
+**Changes of 2026-12-03.** Tested on the dongle as a one-shot image of the game firmware:
 
-- The high scores: write each 30 seconds, and the limit of 16 erases (`score_store.c`, `ap_portal.c`).
-- The time limits of the web server (`ap_portal.c`).
-- One flash write function for the result sector (`flash_word` in `main.c`); one erase function in
-  `wifi_cfg.c`.
-- The checks of `check_write.py` in `flash_ota2.sh` and `write_ranges.sh` on a real dongle (tested only with
-  flash image files), and the device selection of `rtl_mem.py`.
+- `ap_test.sh`: all 15 tests pass. A silent client and a slow request are closed after 5.0 s; a client that
+  does not acknowledge stops the server for 14.6 s, then the next client gets the full page.
+- The high scores: after a power-off, the scores of the test are in flash 0x7000 (two times). The lists
+  come back at the next start.
+- `flash_ota2.sh` with the checks of `check_write.py`: a wrong select word stopped it before a write; three
+  writes with the correct values passed. After each test the one-shot stub selected the vendor firmware.
+
+The dongle test found two errors that the host tests did not find. Both are repaired and tested:
+
+- With `MSG_DONTWAIT`, lwIP 1.4.1 gives ENOMEM when it has no free memory for a segment. The first version
+  closed the connection then: the page stopped after 4380 of 9537 bytes.
+- A normal close keeps the data that the client did not acknowledge in the lwIP heap (5 KB) for minutes.
+  Then the next client waited 29.5 s and got no page. Now the web server uses the netconn API and aborts
+  such a connection.
+
+Not tested on the dongle: the limit of 16 erases (host test only); the game firmware as a resident image
+with these changes; the network bridge and the CD-ROM with these changes (the builds pass the audit); the
+stop of `rtl_mem.py` with two dongles (tested with a simulated sysfs).
 
 With the old source, `mk_sdk_ota2.py --resident` still makes the same image as before, byte for byte.
 

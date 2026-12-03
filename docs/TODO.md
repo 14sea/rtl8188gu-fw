@@ -10,9 +10,11 @@ Status and facts: see the `ota2/` scripts, the notes in each script header, and 
 
 ## State (2026-12-03)
 
-The dongle has the vendor firmware again since 2026-11-29: the flash was written back from the backup. None of
-our images is on it now. The changes of 2026-12-03 (see "Changes not tested on the dongle" below) did not run
-on the dongle.
+The flash of the dongle was written back from the backup on 2026-11-29. On 2026-12-03 three one-shot test
+images of the game firmware were written (flash 0x100000 and the system data, see "Changes of 2026-12-03"
+below). The vendor firmware starts again, but the vendor's CD image is not complete (our image is at 0x100000),
+and the sectors 0x6000 (start log) and 0x7000 (test scores) have data. `ota2/restore_factory.sh` writes back
+0x7000 and the CD area from the backup; write 0x5000 and 0x6000 with 4096 bytes of 0xFF by hand first.
 
 Two functions operate in an SDK firmware of our own. The two are one-shot test images (OTA2): the dongle goes
 back to the vendor firmware at the next start.
@@ -71,11 +73,11 @@ Limits of the hardware that we know:
    with a small web page for the WiFi name and password. Access point mode operates (the game firmware); the
    page for the WiFi name and password is not written. The network bridge and the game firmware use the same
    sector 0x7000: one firmware with the two functions needs a new sector plan.
-5. **Tests on the dongle of the changes of 2026-12-03** (see below). First as a one-shot image, then resident.
-   - Game firmware: scores appear in `/s` at once, and are in the flash after 30 s (power off after 40 s).
-   - A client that opens a connection and sends nothing: the page must still load for a second client.
-   - A client that sends many scores: the erase limit (16 erases, then RAM only).
-   - `flash_ota2.sh`: the checks must pass with a correct image and stop with a wrong select word.
+5. **The rest of the tests of the changes of 2026-12-03** (the one-shot tests are done, see below).
+   - The game firmware as a resident image with these changes.
+   - A client that sends many scores: the erase limit (16 erases, then RAM only). At most one erase each
+     13 minutes, so this test takes some hours.
+   - The network bridge and the CD-ROM with `flash_word()` and the one erase function of `wifi_cfg.c`.
 6. **Network bridge: IPv6 and transfer rate.** IPv6 does not operate (neighbor discovery is not translated).
    The rate is 2.5 MB/s in one download test; the task looks for host frames each 1 ms.
 7. **WiFi CD: transfer rate.** 45 KB/s now (one request of 4 KB each 90 ms). Ideas: a larger TLS record buffer,
@@ -101,15 +103,23 @@ Limits of the hardware that we know:
      128 points per 20 MHz, RF reg 0x18 selects the channel (vendor driver McMCCRU/rtl8188gu,
      hal/phydm/phydm_psd.c). M4 view of the WLAN registers: 0x40080000. Not tested.
 
-## Changes not tested on the dongle (2026-12-03)
+## Changes of 2026-12-03
 
-After a review of the full repository. Host tests and the audit pass; nothing ran on the dongle.
+After a review of the full repository. Host tests and the audit pass. Tested on the dongle on 2026-12-03 as a
+one-shot image of the game firmware (three images, each written with `flash_ota2.sh`):
+`ap_test.sh` 15 of 15; the scores in flash 0x7000 after a power-off (two times); a wrong select word stopped
+`flash_ota2.sh` before a write. The dongle test found two errors in `ap_portal.c` (repaired, see the list).
 
 - `score_store.c`, `ap_portal.c`: a score goes into the RAM list; `score_flush()` writes to the flash at most
   each 30 s; not more than 16 erases after each start. A power cut in a compaction can still lose older
   scores (the host test shows this in some cases); it does not make text that is not valid.
 - `ap_portal.c`: the time limits of the web server (5 s for the request, 15 s for the answer); the answer is
-  sent with `MSG_DONTWAIT` (lwIP 1.4.1 has no send time limit).
+  sent with non-blocking writes (lwIP 1.4.1 has no send time limit). Found on the dongle: (1) a non-blocking
+  write gives ENOMEM when lwIP has no memory for a segment: it is temporary, like EWOULDBLOCK (the first
+  version stopped the page after 4380 bytes); (2) a normal close keeps the unacknowledged data of a client
+  that does not acknowledge in the lwIP heap (MEM_SIZE 5 KB) for minutes of retransmissions, and the next
+  answers get no memory (the next client waited 29.5 s). Now HTTP uses the netconn API, and a connection
+  whose answer did not go out is aborted with tcp_abort() (RST) in the tcpip thread. Result: 14.6 s.
 - `main.c`: all writes to the result sector go through `flash_word()`, which checks the offset.
   `wifi_cfg.c`: one erase function.
 - `firmware/audit.py` (new, `audit.sh` calls it): exact list of the functions that write, one erase call with
@@ -117,7 +127,7 @@ After a review of the full repository. Host tests and the audit pass; nothing ra
   eFUSE. Tested: the three firmware modes pass; nine changed disassemblies with a bad operation all fail.
 - `host/ota2/check_write.py` (new): checks of `flash_ota2.sh` before the write and of the select word after it
   (compared as a number); `write_ranges.sh` refuses `--allow-sysdata` and stops if OTA2 is selected.
-  Tested with flash image files only.
+  Tested with flash image files, and on the dongle (the stop with a wrong select word, three good writes).
 - `rtl_mem.py`: stops with more than one dongle (`RTL_USB_DEV` selects one).
 - `mk_sdk_ota2.py`, `mk_ota2.py`: all checks before the output files are written; the files are written
   under a temporary name first. With the old source, `mk_sdk_ota2.py --resident` makes the same image as
