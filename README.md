@@ -169,6 +169,7 @@ firmware is selected before the new stub runs.
 ## The game access point
 
 - Network name `Dongle-Arcade`, no password, address 192.168.4.1.
+- The page is in English (`firmware/src/game.html`): "Dongle Arcade" with the games Snake and Block Rain.
 - Each DNS name gives 192.168.4.1. Each HTTP request for a different site gets a redirect to the page, so
   phones and computers show the page by themselves.
 - `/` the page. `/s` the high scores. `/d` a diagnosis page. `/x?k=KEY` selects the vendor firmware for the
@@ -235,8 +236,12 @@ The dongle test found two errors that the host tests did not find. Both are repa
   Then the next client waited 29.5 s and got no page. Now the web server uses the netconn API and aborts
   such a connection.
 
-Not tested on the dongle: the limit of 16 erases (host test only); the game firmware as a resident image
-with these changes; the network bridge and the CD-ROM with these changes (the builds pass the audit); the
+**Resident image of 2026-12-04.** The game page in English (the code did not change; the build passes the
+audit). Written first as a one-shot image, then as a resident image with `flash_ota2.sh`. The page and the
+access point operate after a power-on, also from a USB charger. Thus the changes of 2026-12-03 are now
+tested as a resident image too.
+
+Not tested on the dongle: the limit of 16 erases (host test only); the network bridge and the CD-ROM with these changes (the builds pass the audit); the
 stop of `rtl_mem.py` with two dongles (tested with a simulated sysfs).
 
 With the old source, `mk_sdk_ota2.py --resident` still makes the same image as before, byte for byte.

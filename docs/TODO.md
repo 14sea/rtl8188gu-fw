@@ -6,14 +6,15 @@ Paths that start with `ota2/` are in `host/ota2/`.
 
 Status and facts: see the `ota2/` scripts, the notes in each script header, and the SDK project sources in
 `firmware/src/`. This list was put in a new order on
-2026-11-28; the old item numbers are given in the "Done" part. Updated on 2026-12-03.
+2026-11-28; the old item numbers are given in the "Done" part. Updated on 2026-12-04.
 
-## State (2026-12-03)
+## State (2026-12-04)
 
 The flash of the dongle was written back from the backup on 2026-11-29. On 2026-12-03 three one-shot test
 images of the game firmware were written (flash 0x100000 and the system data, see "Changes of 2026-12-03"
-below). The vendor firmware starts again, but the vendor's CD image is not complete (our image is at 0x100000),
-and the sectors 0x6000 (start log) and 0x7000 (test scores) have data. `ota2/restore_factory.sh` writes back
+below). On 2026-12-04 the game firmware with the page in English was written as a one-shot image, then as a
+**resident image**: the dongle is the game access point now. The test scores in sector 0x7000 were erased
+before. The vendor's CD image is not complete (our image is at 0x100000). `ota2/restore_factory.sh` writes back
 0x7000 and the CD area from the backup; write 0x5000 and 0x6000 with 4096 bytes of 0xFF by hand first.
 
 Two functions operate in an SDK firmware of our own. The two are one-shot test images (OTA2): the dongle goes
@@ -74,7 +75,6 @@ Limits of the hardware that we know:
    page for the WiFi name and password is not written. The network bridge and the game firmware use the same
    sector 0x7000: one firmware with the two functions needs a new sector plan.
 5. **The rest of the tests of the changes of 2026-12-03** (the one-shot tests are done, see below).
-   - The game firmware as a resident image with these changes.
    - A client that sends many scores: the erase limit (16 erases, then RAM only). At most one erase each
      13 minutes, so this test takes some hours.
    - The network bridge and the CD-ROM with `flash_word()` and the one erase function of `wifi_cfg.c`.

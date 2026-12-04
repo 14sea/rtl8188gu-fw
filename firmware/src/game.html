@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>網卡小遊戲</title>
+<title>Dongle Arcade</title>
 <style>
 :root{--bg:#f4f1ea;--fg:#22303c;--card:#fffdf8;--line:#cfc8b8;--acc:#d9622b;--acc2:#2b7a78;--mut:#6b7480}
 @media(prefers-color-scheme:dark){:root{--bg:#161b22;--fg:#e6e1d6;--card:#1f2630;--line:#3a4452;--acc:#f08a4b;--acc2:#5cc8c2;--mut:#98a2ae}}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #app{max-width:440px;margin:0 auto;padding:12px 16px 20px;display:flex;flex-direction:column;min-height:100%}
 h1{font-size:22px;margin:6px 0 2px;letter-spacing:.04em}
 p.sub{margin:0 0 14px;color:var(--mut);font-size:13px}
@@ -40,21 +40,21 @@ canvas{display:block;background:var(--card);border:1px solid var(--line);border-
 <body>
 <div id="app">
  <div id="menu">
-  <h1>網卡小遊戲</h1>
-  <p class="sub">這個頁面由一塊 USB 無線網卡自己提供，它沒有連上互聯網。</p>
+  <h1>Dongle Arcade</h1>
+  <p class="sub">A USB WiFi dongle serves this page by itself. It is not connected to the internet.</p>
   <div class="pick">
-   <button class="snake" onclick="start(0)"><b>貪吃蛇</b><span>吃到果子變長，別撞牆也別咬到自己</span></button>
-   <button class="rain" onclick="start(1)"><b>方塊雨</b><span>把落下的方塊排滿一整行就會消除</span></button>
+   <button class="snake" onclick="start(0)"><b>Snake</b><span>Eat the fruit to grow. Do not hit the wall or bite your tail.</span></button>
+   <button class="rain" onclick="start(1)"><b>Block Rain</b><span>Fill a full row with the falling blocks to clear it.</span></button>
   </div>
   <div class="tops">
-   <div><h3>貪吃蛇 排行</h3><ol id="t0"><li>—</li></ol></div>
-   <div><h3>方塊雨 排行</h3><ol id="t1"><li>—</li></ol></div>
+   <div><h3>Snake: top scores</h3><ol id="t0"><li>—</li></ol></div>
+   <div><h3>Block Rain: top scores</h3><ol id="t1"><li>—</li></ol></div>
   </div>
  </div>
  <div id="play" class="hide">
-  <div class="bar"><button onclick="quit()">‹ 返回</button><span id="name"></span><span class="sc" id="sc">0</span></div>
+  <div class="bar"><button onclick="quit()">‹ Back</button><span id="name"></span><span class="sc" id="sc">0</span></div>
   <div id="wrap"><canvas id="cv"></canvas>
-   <div id="over"><b id="msg"></b><input id="who" maxlength="6" placeholder="名字" autocomplete="off"><button onclick="send()">記錄分數</button><button onclick="start(G)" style="background:transparent;border:1px solid #fff">再來一局</button></div>
+   <div id="over"><b id="msg"></b><input id="who" maxlength="6" placeholder="NAME" autocomplete="off"><button onclick="send()">Save score</button><button onclick="start(G)" style="background:transparent;border:1px solid #fff">Play again</button></div>
   </div>
   <div class="pad" id="pad"></div>
  </div>
@@ -65,11 +65,11 @@ var $=function(i){return document.getElementById(i)},cv=$("cv"),cx=cv.getContext
 var G=0,timer=0,score=0,alive=false,css=getComputedStyle(document.documentElement);
 function col(n){return css.getPropertyValue(n).trim()}
 function setScore(v){score=v;$("sc").textContent=v}
-function tops(d){for(var g=0;g<2;g++){var h="";(d[g]||[]).forEach(function(r){h+="<li>"+r[0]+"　"+r[1]+"</li>"});$("t"+g).innerHTML=h||"<li>—</li>"}}
+function tops(d){for(var g=0;g<2;g++){var h="";(d[g]||[]).forEach(function(r){h+="<li>"+r[0]+"&ensp;"+r[1]+"</li>"});$("t"+g).innerHTML=h||"<li>—</li>"}}
 function load(q){fetch("/s"+(q||"")).then(function(r){return r.json()}).then(tops).catch(function(){})}
 function show(play){$("menu").classList.toggle("hide",play);$("play").classList.toggle("hide",!play)}
 function quit(){clearInterval(timer);alive=false;show(false);load()}
-function end(){clearInterval(timer);alive=false;$("msg").textContent="結束，得分 "+score;$("over").style.display="flex"}
+function end(){clearInterval(timer);alive=false;$("msg").textContent="Game over. Score: "+score;$("over").style.display="flex"}
 function send(){var n=$("who").value.replace(/[^0-9a-z]/gi,"").toUpperCase();if(!n){$("who").focus();return}
  try{localStorage.n=n}catch(e){}load("?g="+G+"&n="+n+"&v="+score);quit()}
 function pad(keys){var h="";keys.forEach(function(k){h+=k?'<button class="'+(k[2]||"")+'" data-k="'+k[1]+'">'+k[0]+"</button>":"<span></span>"});$("pad").innerHTML=h}
@@ -82,10 +82,10 @@ function size(w,h){var u=Math.floor(Math.min((Math.min(innerWidth,440)-34)/w,(in
  var r=window.devicePixelRatio||1;cv.style.width=w*u+"px";cv.style.height=h*u+"px";cv.width=w*u*r;cv.height=h*u*r;cx.setTransform(r,0,0,r,0,0);return u}
 function cell(x,y,u,c){cx.fillStyle=c;cx.beginPath();if(cx.roundRect)cx.roundRect(x*u+1,y*u+1,u-2,u-2,u/5);else cx.rect(x*u+1,y*u+1,u-2,u-2);cx.fill()}
 var key=function(){};
-function start(g){G=g;show(true);$("over").style.display="none";$("name").textContent=g?"方塊雨":"貪吃蛇";
+function start(g){G=g;show(true);$("over").style.display="none";$("name").textContent=g?"Block Rain":"Snake";
  try{$("who").value=localStorage.n||""}catch(e){}setScore(0);alive=true;clearInterval(timer);(g?rain:snake)()}
 
-/* 貪吃蛇：18 x 18 格，撞牆或咬到自己結束，越吃越快 */
+/* Snake: 18 x 18 cells. The game ends when the snake hits the wall or itself. It moves faster after each fruit. */
 function snake(){var W=18,H=18,u=size(W,H),s=[[8,9],[7,9],[6,9]],d=[1,0],nd=d,f,ms=170;
  pad([null,["▲","U"],null,["◀","L"],["▼","D"],["▶","R"]]);
  function food(){do{f=[Math.random()*W|0,Math.random()*H|0]}while(s.some(function(p){return p[0]==f[0]&&p[1]==f[1]}))}
@@ -96,11 +96,11 @@ function snake(){var W=18,H=18,u=size(W,H),s=[[8,9],[7,9],[6,9]],d=[1,0],nd=d,f,
  key=function(k){var m={L:[-1,0],R:[1,0],U:[0,-1],D:[0,1]}[k];if(m&&(m[0]!=-d[0]||m[1]!=-d[1]))nd=m};
  food();draw();timer=setInterval(step,ms)}
 
-/* 方塊雨：9 x 15 的井，方塊由 1 到 5 格組成，排滿一行消除；一次消除越多行分數越高 */
+/* Block Rain: a well of 9 x 15 cells. Pieces have 1 to 5 cells. A full row is cleared; more rows at one time give more points. */
 function rain(){var W=9,H=15,u=size(W,H),b=[],p,px,py,pc,nx,ms=620,rows=0;
  var S=[[[1]],[[1,1]],[[1,1,1]],[[1,0],[1,1]],[[1,1],[1,1]],[[1,1,1],[0,1,0]],[[1,1,0],[0,1,1]],[[1,0,1],[1,1,1]],[[0,1,0],[1,1,1],[0,1,0]],[[1,1],[1,1],[1,0]],[[1,1,1,1]]];
  var C=["#d9622b","#2b7a78","#c2a03a","#7a5ea8","#4f8f3f","#c44d6a","#3f79b5"];
- pad([["⟳ 旋轉","U","wide"],["◀","L"],["▼","D"],["▶","R"]]);
+ pad([["⟳ Rotate","U","wide"],["◀","L"],["▼","D"],["▶","R"]]);
  for(var y=0;y<H;y++)b.push(new Array(W).fill(0));
  function pick(){return{m:S[Math.random()*S.length|0],c:1+(Math.random()*C.length|0)}}
  function hit(m,x,y){for(var j=0;j<m.length;j++)for(var i=0;i<m[j].length;i++)if(m[j][i]){var X=x+i,Y=y+j;if(X<0||X>=W||Y>=H||(Y>=0&&b[Y][X]))return true}return false}
