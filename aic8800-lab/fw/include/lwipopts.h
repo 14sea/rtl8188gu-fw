@@ -25,6 +25,8 @@
 #define LWIP_UDP                    1
 #define LWIP_TCP                    1
 #define LWIP_DHCP                   0
+/* Allow 0.0.0.0 -> 255.255.255.255:67 DHCP Discover/Request in ip4_input() */
+#define LWIP_IP_ACCEPT_UDP_PORT(port) ((port) == PP_NTOHS(67))
 #define LWIP_DNS                    0
 #define LWIP_AUTOIP                 0
 #define LWIP_IGMP                   0

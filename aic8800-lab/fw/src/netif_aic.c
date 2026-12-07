@@ -147,7 +147,7 @@ void aic_send_mgmt_frame(const uint8_t *mpdu, uint16_t len)
     struct aic_hostdesc *hd = (struct aic_hostdesc *)(slot + TX_LMAC_HDR_SZ);
     memset(hd, 0, sizeof(*hd));
     hd->packet_len = len;
-    hd->ac         = 3; /* AC_VO */
+    hd->ac         = 5; /* dedicated MGMT / no-STA list (vif + 0x520) */
     hd->tid        = 0xFF;
     hd->vif_idx    = 0;
     hd->staid      = 0xFF;
@@ -166,7 +166,7 @@ void aic_send_mgmt_frame(const uint8_t *mpdu, uint16_t len)
     *(uint32_t *)(txdesc + 0x48) = (uint32_t)slot;
 
     pm = irq_save();
-    rom_co_list_push_back(VIF_TX_LIST(0, 3), txdesc);
+    rom_co_list_push_back(VIF_MGMT_TX_LIST(0), txdesc);
     irq_restore(pm);
 
     rom_ke_evt_set(0x40);
