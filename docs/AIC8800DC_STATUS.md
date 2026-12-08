@@ -79,3 +79,29 @@
 - `make test`（`fw/test/portal_test.c`）：真实的 lwIP + `portal.c`，客户端经回环连接，开 ASan/UBSan。游戏页逐字节一致、各种联网检测的 302、排行榜（排序、前 5、非法输入）、`/d`、DNS 应答、分两次发来的请求、4 个槽占满时第 5 个连接被拒、空闲 10 秒后槽位释放、连续 40 个请求不丢槽，全部通过。
 
 没有验证（需要设备）：Probe Response 帧手机是否接受；认证/关联；DHCP；8 个 TX 槽在整页发送时是否够用；`0x00160000–0x0016A638` 这段 RAM 在 ROM 运行时确实空闲。实机测试时先看 `load_fw_xip.py` 打印的计数器，再用手机打开 `http://192.168.4.1/d`。
+
+---
+
+## 六、2026-12-08（PR #2）：实机第一次有客户端连上
+
+改了什么（作者 PeongOn）：
+
+- **定时钩子**：从 `KE_EVT_HDLR[3]`（10 ms 定时器）换到 `KE_EVT_HDLR[6]`（TBTT，信标时刻，约 100 ms 一次；原函数 `0x0002A521` 先调用）。原来的钩子不能稳定地按时运行，lwIP 定时器、探测应答配额和开数据端口的检查都受影响。现在每次 TBTT `aic_lwip_tick(100)`，探测应答配额为每次 8 个。
+- **管理帧发送**：`aic_send_mgmt_frame` 改用 `ac=5`，推入 VIF 的专用管理帧队列（VIF 结构 `+0x520`，宏 `VIF_MGMT_TX_LIST`）。原来推入 `VIF_TX_LIST(0, 3)`，`staid=0xFF` 会在 `KE_EVT_HDLR[25]` 里触发 BusFault。
+- **ME 消息号**：`ME_SET_CONTROL_PORT_REQ` 和 `ME_STA_ADD_REQ` 原来写反了，改为 `0x1404` / `0x1407`。
+- **DHCP**：`lwipopts.h` 定义 `LWIP_IP_ACCEPT_UDP_PORT(67)`。lwIP 把源地址 `0.0.0.0` 当成广播地址，原来会在 `ip4_input()` 里丢掉 DHCP Discover/Request。
+- **数据端口**：STA 槽位清空后清掉 `port_open_mask` 里对应的位，客户端断开再连时会重新打开数据端口。
+
+实机验证（作者，`2604:0013` 当 AP，第二块网卡 `368b:88e5` 当 STA）：Open Auth、Assoc、DHCP（Offer `192.168.4.2`）、ARP、DNS（`192.168.4.1`）都走通；HTTP 和游戏页作者口头确认能到达。手机还没有报告结果。作者给的镜像大小（`text=34592 bss=42544`）和合并时重编的（`text=34480 data=12 bss=42540`，arm-none-eabi-gcc 13.3.1）不同，作者认为是工具链版本不同。
+
+合并时另外改的：
+
+- `fw/audit.sh` 默认检查 `build/aic_fw_xip.elf`（原来默认的 `build/aic_fw.elf` 不存在，objdump 出错时仍报 “passed”）；文件不存在或 objdump 出错时现在报错退出。用一个引用 `0x08001234` 的目标文件确认过它仍能发现受保护地址。
+- `fw/Makefile`：`include/` 下的头文件改动后重编全部目标文件。原来改 `lwipopts.h` 后 lwIP 的 `.o` 不重编，镜像里还是旧配置。
+
+仍然没有验证或没有处理的：
+
+- 用手机连接（强制门户弹窗）。
+- 8 个 TX 槽仍然没有“发送完成”检查；整页能发出，但多个客户端同时下载时是否够用没有测过。
+- `0x00160000–0x0016A638` 这段 RAM：实机跑通，没有发现冲突，但没有专门检查 ROM 是否使用这段。
+- 每次上电仍要主机经 USB 启动芯片（`load_fw_xip.py`），还不是只接电源的独立热点。
