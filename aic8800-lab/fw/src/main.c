@@ -15,7 +15,7 @@ static uint32_t init_done = 0;
 static uint32_t port_open_mask = 0;
 
 static const uint8_t ap_mac[6] = AP_MAC;
-static uint32_t probe_budget = 0;      /* probe responses left in this 10 ms tick (hook_ke_timer_evt) */
+static uint32_t probe_budget = 8;      /* probe responses left per 100 ms TBTT (hook_tbtt_evt) */
 
 static int mac_eq(const uint8_t *a, const uint8_t *b)
 {
@@ -146,15 +146,17 @@ static int hook_mm_get_fw_version(uint16_t msgid, const void *param,
     return ROM_ORIG_FW_VER_FN(msgid, param, dest_id, src_id);
 }
 
-static void hook_ke_timer_evt(int dummy)
+static void hook_tbtt_evt(int dummy)
 {
-    ROM_ORIG_KE_TIMER(dummy);
-    probe_budget = 2;
-    aic_lwip_tick(10);
-    /* Ensure any newly added STA has its data control port opened */
+    ROM_ORIG_TBTT(dummy);
+    probe_budget = 8;
+    aic_lwip_tick(100);
+    /* Ensure any newly added STA has its data control port opened, and clear stale slots */
     for (uint8_t i = 0; i < 8; i++) {
         volatile const uint8_t *sta = SRAM_STA_INFO_TAB + (uint32_t)i * STA_INFO_STRIDE;
-        if (sta[0x25] != 0 && sta[0x30] != 2 && !(port_open_mask & (1U << i))) {
+        if (sta[0x25] == 0) {
+            port_open_mask &= ~(1U << i);
+        } else if (sta[0x30] != 2 && !(port_open_mask & (1U << i))) {
             uint8_t *m = (uint8_t *)rom_ke_msg_alloc(ME_SET_CONTROL_PORT_REQ, TASK_ME, TASK_API, 2);
             if (m) {
                 m[0] = i;
@@ -262,6 +264,7 @@ uint32_t fw_entry(void)
         }
         FW_STATUS->magic = 0xC0DE8800;
         FW_STATUS->bcmc_staid = 32;
+        probe_budget = 8;
         aic_lwip_start();
     }
 
@@ -269,7 +272,7 @@ uint32_t fw_entry(void)
     aic_lwip_tick(10);
 
     SRAM_DBG_FW_VER_FN     = (uint32_t)hook_mm_get_fw_version;
-    SRAM_KE_EVT_HDLR[3].func = hook_ke_timer_evt;
+    SRAM_KE_EVT_HDLR[6].func = hook_tbtt_evt;
     SRAM_RXU_FRM_HANDLE_FN = (uint32_t)hook_rxu_ind;
 
     void *msg = rom_ke_msg_alloc(MM_GET_FW_VERSION_REQ, TASK_MM, TASK_API, 0);

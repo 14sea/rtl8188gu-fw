@@ -45,6 +45,10 @@ $(LWIP_DIR)/core/tcp.c:
 
 $(OBJS): $(LWIP_DIR)/core/tcp.c
 
+# lwipopts.h and aic_rom.h change how lwIP and the firmware compile: rebuild all objects when a header changes
+HDRS = $(wildcard include/*.h include/arch/*.h)
+$(OBJS): $(HDRS)
+
 # the same page as the RTL8188GU access point (one source: firmware/src/game.html)
 src/game_page.c: $(GAME_HTML) $(MK_PAGE)
 	python3 $(MK_PAGE) $(GAME_HTML) $@

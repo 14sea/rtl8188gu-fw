@@ -249,7 +249,8 @@ With the old source, `mk_sdk_ota2.py --resident` still makes the same image as b
 ## Other dongle: AIC8800DC (experimental)
 
 The directory `aic8800-lab/` contains work on a second dongle, the AIC8800DC. Its firmware starts the same game
-access point from the flash of that chip. It is not tested on the device yet. Refer to
+access point from the flash of that chip. On 2026-12-08, one client connected on the device and got the game
+page. The host must still start the chip after each power-on. Refer to
 [aic8800-lab/README.md](aic8800-lab/README.md).
 
 ## License

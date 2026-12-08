@@ -34,8 +34,8 @@ typedef void *(*co_list_pop_front_fn)(void *list);
 #define MM_VERSION_REQ          0x0004
 #define MM_ADD_IF_REQ           0x0006
 #define MM_GET_FW_VERSION_REQ   0x0080
-#define ME_STA_ADD_REQ          0x1404
-#define ME_SET_CONTROL_PORT_REQ 0x1408
+#define ME_SET_CONTROL_PORT_REQ 0x1404
+#define ME_STA_ADD_REQ          0x1407
 
 /* SRAM Dispatch Tables */
 struct ke_evt_tag {
@@ -50,6 +50,7 @@ struct ke_evt_tag {
 #define ROM_ORIG_RXU_FRM_HANDLE ((int (*)(uint32_t))0x00040A19)
 #define ROM_ORIG_FW_VER_FN  ((int (*)(uint16_t, const void *, uint16_t, uint16_t))0x0002BB29)
 #define ROM_ORIG_KE_TIMER   ((void (*)(int))0x00036E35)
+#define ROM_ORIG_TBTT       ((void (*)(int))0x0002A521)
 
 #define SRAM_TXDESC_FREE_LIST ((void *)0x00114CB4)
 #define SRAM_STA_INFO_TAB     ((volatile uint8_t *)0x00179000)
@@ -57,6 +58,7 @@ struct ke_evt_tag {
 #define SRAM_VIF_INFO_TAB     ((volatile uint8_t *)0x0017E8E0)
 #define VIF_INFO_STRIDE       0x528
 #define VIF_TX_LIST(vif, ac)  ((void *)(0x0017E8E0 + ((((uint32_t)(vif) * 0xA5U + (uint32_t)(ac) + 0x9AU) << 3))))
+#define VIF_MGMT_TX_LIST(vif) ((void *)(0x0017E8E0 + (uint32_t)(vif) * VIF_INFO_STRIDE + 0x520U))
 
 struct __attribute__((packed)) aic_hostdesc {
     uint16_t packet_len;

@@ -224,7 +224,7 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 
 ## 另一塊網卡：AIC8800DC（實驗中）
 
-`aic8800-lab/` 是第二塊網卡 AIC8800DC 的工作：它的固件從該芯片的 flash 啟動同樣的遊戲熱點，還沒有在設備上測過。說明見
+`aic8800-lab/` 是第二塊網卡 AIC8800DC 的工作：它的固件從該芯片的 flash 啟動同樣的遊戲熱點。2026-12-08 在設備上已有一個客戶端連上並打開了遊戲頁；每次上電仍要主機經 USB 啟動芯片。說明見
 [aic8800-lab/README.md](aic8800-lab/README.md)（英文）和 [docs/AIC8800DC_STATUS.md](docs/AIC8800DC_STATUS.md)（中文）。
 
 ## 許可

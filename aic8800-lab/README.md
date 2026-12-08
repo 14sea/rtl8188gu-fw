@@ -4,8 +4,10 @@ Experimental firmware and host tools for the AIC8800DC USB WiFi dongle (`2604:00
 The goal is the same as the RTL8188GU game access point: an open network `Dongle-Arcade`, and a phone that connects
 gets the game page (snake and "block rain") from the dongle.
 
-> **STATUS: NOT TESTED ON THE DEVICE.** The access point starts and the firmware receives frames from the air.
-> The firmware has not yet finished one connection with a client (authentication, association, DHCP, HTTP).
+> **STATUS: EXPERIMENTAL. ONE CLIENT CONNECTED ON THE DEVICE (2026-12-08).** A client completed authentication,
+> association, DHCP, ARP and DNS. The author also reports that the client got the HTTP game page.
+> The client was a second AIC8800 dongle (`368b:88e5`). A test with a phone is not reported yet.
+> The host must still start the chip after each power-on.
 > Refer to [docs/AIC8800DC_STATUS.md](../docs/AIC8800DC_STATUS.md) for the full status.
 
 ## How it works
@@ -13,7 +15,7 @@ gets the game page (snake and "block rain") from the dongle.
 - The host starts the chip through USB (`load_fw_xip.py`). It loads the PHY tables, starts the ROM WiFi stack,
   adds the access point (`Dongle-Arcade`, channel 6) and calls the firmware in the flash (`0x08200001`).
 - The firmware (`fw/`) runs from the flash at `0x08200000`. It puts hooks into the ROM's tables: one receives all
-  frames from the MAC, one is called every 10 ms.
+  frames from the MAC, one is called at each beacon time (TBTT, approximately every 100 ms).
 - The firmware answers probe, authentication and association requests itself. It runs lwIP with a small DHCP
   server, a DNS server (each name is `192.168.4.1`) and an HTTP server (the game page, the high scores, and
   `/d` with the counters).
