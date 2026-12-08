@@ -91,6 +91,8 @@ host/                 rtl_mem.py, rtl_flash.py, rtl_reset.py (memory, flash, res
 host/ota2/            image tools (mk_sdk_ota2.py, stub_resident.py), write scripts, tests
 host/*.sh, *.patch    WSL2 only: kernel module rtl8xxxu with firmware built in, usbipd helpers
 docs/TODO.md          work that is not done, and a record of what is done
+aic8800-lab/          experimental work on a second dongle, the AIC8800DC (refer to its README.md)
+docs/AIC8800DC_STATUS.md  status of the AIC8800DC work (in Chinese)
 ```
 
 ## Requirements
@@ -241,10 +243,21 @@ audit). Written first as a one-shot image, then as a resident image with `flash_
 access point operate after a power-on, also from a USB charger. Thus the changes of 2026-12-03 are now
 tested as a resident image too.
 
-Not tested on the dongle: the limit of 16 erases (host test only); the network bridge and the CD-ROM with these changes (the builds pass the audit); the
-stop of `rtl_mem.py` with two dongles (tested with a simulated sysfs).
+Not tested on the dongle: the limit of 16 erases (host test only); the network bridge and the CD-ROM with these
+changes (the builds pass the audit); the stop of `rtl_mem.py` with two dongles (tested with a simulated sysfs).
 
 With the old source, `mk_sdk_ota2.py --resident` still makes the same image as before, byte for byte.
+
+## Known problems (not repaired)
+
+- The key of `/x` has 8 hexadecimal digits (32 bits). The web server does not limit the number of tries. A
+  person who finds the key can only select the vendor firmware for the next power-on.
+- A power cut while the firmware compacts the score sector can lose older high scores. The text in the sector
+  stays valid (the host test shows this).
+- `host/60-rtl8188gu-usbfs.rules` gives read and write access to the dongle to each local user (mode 0666).
+  Thus each user can write its flash. Remove the file when the work is done.
+- The AIC8800DC firmware has its own list: refer to
+  [aic8800-lab/README.md](aic8800-lab/README.md#known-problems-not-repaired).
 
 ## Other dongle: AIC8800DC (experimental)
 

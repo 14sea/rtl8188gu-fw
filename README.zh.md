@@ -82,6 +82,8 @@ host/                 rtl_mem.py、rtl_flash.py、rtl_reset.py（經 USB 讀寫�
 host/ota2/            映像工具（mk_sdk_ota2.py、stub_resident.py）、寫入腳本、測試
 host/*.sh, *.patch    僅用於 WSL2：內置固件的 rtl8xxxu 內核模塊、usbipd 輔助腳本
 docs/TODO.md          還沒做的事，以及已完成工作的記錄
+aic8800-lab/          第二塊網卡 AIC8800DC 的實驗性工作（見其中的 README.md）
+docs/AIC8800DC_STATUS.md  AIC8800DC 工作的狀態（中文）
 ```
 
 ## 需要的東西
@@ -221,6 +223,13 @@ docs/TODO.md          還沒做的事，以及已完成工作的記錄
 沒有在網卡上測過的：每次啟動最多擦除 16 次（只有主機測試）；帶這些修改的網絡橋接和光驅（構建都通過審查）；`rtl_mem.py` 遇到兩塊網卡時停止（用模擬的 sysfs 測過）。
 
 用舊源碼構建，`mk_sdk_ota2.py --resident` 生成的映像和以前逐字節相同。
+
+## 已知、還沒修的問題
+
+- `/x` 的密鑰是 8 位十六進制（32 位），網頁服務器不限制嘗試次數。猜中密鑰的人只能讓網卡下次上電時啟動廠商固件。
+- 固件整理分數扇區時斷電，可能丟掉較早的分數；扇區裡的文本仍然有效（主機測試能看到這種情況）。
+- `host/60-rtl8188gu-usbfs.rules` 讓本機每個用戶都能讀寫網卡（權限 0666），因此每個用戶都能寫它的 flash。用完請刪掉這個文件。
+- AIC8800DC 固件的問題另列，見 [aic8800-lab/README.md](aic8800-lab/README.md#known-problems-not-repaired)（英文）。
 
 ## 另一塊網卡：AIC8800DC（實驗中）
 

@@ -97,6 +97,27 @@ gets the game page (snake and "block rain") from the dongle.
 
 When a phone is connected, `http://192.168.4.1/d` shows the same counters.
 
+## Known problems (not repaired)
+
+These problems are in the code now. A test on the device is necessary to repair them.
+
+- All clients get the same association ID (AID 1). `ME_STA_ADD_REQ` and the association response always use
+  AID 1. Two clients at the same time are not tested and possibly do not operate.
+- A second association request from the same client sends `ME_STA_ADD_REQ` again. The firmware does not look
+  for the client in the station table first.
+- The firmware does not process deauthentication and disassociation frames. Thus a station entry possibly
+  stays after the client goes away.
+- The management frames from the firmware (probe, authentication and association responses) have the
+  sequence number 0. It is not known if the ROM sets the sequence number.
+- The 8 TX slots are used in turn. There is no check that the ROM sent the frame in a slot before the slot is
+  used again. One client gets the full page. Many clients that download at the same time are not tested.
+- After `aic_flash.py` writes a 4 KB sector, it reads back only 4 words of it. The CRC-32 that it shows is
+  calculated from the file, not from the flash.
+- The firmware uses the RAM area `0x00160000`–`0x0016A638` (`.bss`). This operates on the device, but it is not
+  checked that the ROM never uses this area.
+- A phone as the client (the "sign in to the network" page) is not tested.
+- The host must start the chip after each power-on (`load_fw_xip.py`).
+
 ## Files
 
 | Path | Content |

@@ -128,7 +128,7 @@ def main():
         # 2. Scan Ch 6 (2437 MHz, duration 300ms)
         freqs = [2437]
         chan_bytes = b"".join(struct.pack("<HBBbx", f, 0, 0, 20) for f in freqs).ljust(252, b"\x00")
-        ssid = b"AIC8800_TEST_AP"
+        ssid = b"Dongle-Arcade"  # the same as AP_SSID in load_fw_xip.py (the firmware does not check it)
         scan_req = (
             chan_bytes +
             (b"\x00" * 99) +

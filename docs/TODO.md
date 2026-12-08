@@ -28,7 +28,7 @@ back to the vendor firmware at the next start.
 
 - **Resident game access point** (2026-11-28; `ap_portal.c`, `score_store.c`, image `ota2/out30`). The dongle
   needs only a 5 V supply. It makes the open network `Dongle-Arcade` with a captive portal and one page with two
-  games; the high scores stay in flash sector 0x7000. It was on the dongle from 2026-11-28 to 2026-11-29. The image is
+  games; the high scores stay in flash sector 0x7000. It was on the dongle from 2026-11-28 to 2026-11-29, and again from 2026-12-04 (page in English; see "State"). The image is
   resident with the stub of `ota2/stub_resident.py`: start counters in flash sector 0x3000, and the vendor
   firmware comes back after three starts in sequence that did not operate for 10 s (the user can do this on
   purpose: plug in and pull out three times), or after `http://192.168.4.1/x?k=KEY`. The CD area is an empty

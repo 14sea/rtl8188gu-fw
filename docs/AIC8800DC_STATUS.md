@@ -1,6 +1,6 @@
 # AIC8800DC 独立 Flash-XIP AP + lwIP 固件进展与状态说明
 
-本文档记录在 **AIC8800DC**（USB VID:PID `2604:0013`，Cortex-M4F，ROM1 + Flash-XIP）上脱离宿主 Linux 驱动独立运行 Wi-Fi AP（`AIC8800_TEST_AP`）与 lwIP 协议栈（DHCP + ICMP + HTTP）的当前工作进展、实现原理、已验证项及当前阻塞点。
+本文档记录在 **AIC8800DC**（USB VID:PID `2604:0013`，Cortex-M4F，ROM1 + Flash-XIP）上脱离宿主 Linux 驱动独立运行 Wi-Fi AP（早期名为 `AIC8800_TEST_AP`，现为 `Dongle-Arcade`）与 lwIP 协议栈（DHCP + ICMP + HTTP）的当前工作进展、实现原理、已验证项及当前阻塞点。
 
 ---
 
